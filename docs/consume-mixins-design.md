@@ -20,7 +20,8 @@ before (see [Compatibility](#compatibility)).
 
 Projection of the Windows platform metadata, MSVC 14.51 (VS 2026), C++17, median of 3 runs, except the Windows
 Terminal rows, which are builds of a real app (C++20; median of 3 Release and 2 Debug builds), described in
-[Windows Terminal](#windows-terminal). The other rows are defined in [Measurement setup](#measurement-setup). In brief:
+[Windows Terminal](#windows-terminal) and [Windows Terminal with C++20 modules](#windows-terminal-with-c20-modules).
+The other rows are defined in [Measurement setup](#measurement-setup). In brief:
 the *Blank App PCH* is a precompiled header of the ten `winrt/` headers that the `pch.h` of Visual Studio's *Blank App
 (C++/WinRT)* template includes, and the *`Windows.UI.Xaml.Controls.h` TU* is a source file that includes only that
 header, compiled without a PCH.
@@ -35,12 +36,16 @@ header, compiled without a PCH.
 | clang-cl 22, Blank App PCH: time / size / peak memory | 11.0 s / 163 MB / 1,454 MB | 9.2 s / 112 MB / 853 MB | -17% / -31% / -41% |
 | Windows Terminal, full Release build (`OpenConsole.slnx`, 16 parallel builds): time / peak memory of the build / build outputs | 931 s / 16.7 GB / 41.3 GB | 867 s / 13.7 GB / 36.1 GB | -7% / -18% / -12% |
 | Windows Terminal, full Debug build: time / peak memory of the build / build outputs | 834 s / 17.7 GB / 40.6 GB | 768 s / 14.0 GB / 35.2 GB | -8% / -21% / -13% |
+| Windows Terminal with C++20 modules (prototype), full Release build: time / peak memory of the build / IFCs / build outputs | 982 s / 9.26 GB / 363 MB / 27.4 GB | 982 s / 9.11 GB / 253 MB / 26.9 GB | 0% / -2% / -30% / -2% |
 
 No new warnings (MSVC `/Wall` x64 and x86, `/analyze`, clang `-Wall -Wextra`), identical runtime behavior under MSVC
 and clang, no runtime regressions, and the test matrix of CI passes, including component authoring and fast ABI (see
 [Results](#results) and [Validation](#validation)). Windows Terminal, which authors XAML controls on top of WinUI 2,
-builds without source changes and passes the same unit tests (see [Windows Terminal](#windows-terminal)). Every runtime
-class and composable implementation type checks the layout the mixins rely on at compile time (see
+builds without source changes and passes the same unit tests (see [Windows Terminal](#windows-terminal)). A prototype
+of Terminal that imports the projection as C++20 modules compiles the projection only once per build; there the change
+shrinks the modules by 28-42%, but the build's CPU time and peak memory by only 2% (see
+[Windows Terminal with C++20 modules](#windows-terminal-with-c20-modules)). Every runtime class and composable
+implementation type checks the layout the mixins rely on at compile time (see
 [Layout guarantees](#layout-guarantees-and-their-checks)).
 
 ## Motivation
@@ -1308,6 +1313,86 @@ build, including the C++/WinRT tests of `TerminalApp` (51), `TerminalCore` (55),
 (29). The 76 tests of `TerminalApp.LocalTests`, which run in a packaged XAML test host, are blocked in both, because
 TAEF couldn't start that host on this machine.
 
+### Windows Terminal with C++20 modules
+
+A prototype of Terminal that consumes the projection as C++20 modules (the `feature/cppwinrt_modulev2_prototype`
+branch of [DefaultRyan/terminal](https://github.com/DefaultRyan/terminal), 33 commits on an older `main`) shows what the
+change does once the projection is no longer compiled into every project's PCH. A module builder project,
+`CppWinRTModule`, generates the projection of the Windows SDK 10.0.22621 contracts, WinUI 2, and WebView2 with
+`-modules`, and compiles it once into 323 module interfaces (including `std`). The C++/WinRT projects import those
+modules (`CppWinRTConsumeModule`) instead of including the projection in their PCHs, which remain for everything else,
+and they build small modules for the Terminal components they use.
+
+**Setup.** As for [Windows Terminal](#windows-terminal), with these differences:
+
+- The branch at `ae2f74570`; its C++/WinRT package (3.0.260520.1) is replaced with the same two local packages.
+- One build fix, the same in both variants. The branch's last commit makes `TerminalSettingsAppAdapterLib` and
+  `WindowsTerminal` build their own `winrt.Microsoft.Terminal.Core` module, and a command-line build then fails with
+  C7684 (*module name 'winrt.Microsoft.Terminal.Core' has an ambiguous resolution to IFC*). On the command line, MSBuild
+  turns the solution's build dependencies of those projects on `TerminalCore-lib` into project references
+  (`AddSyntheticProjectReferencesForSolutionDependencies`, which isn't set inside Visual Studio), so they also receive
+  `TerminalCore-lib`'s IFC of that module. The benchmark uses the two project files of the previous commit
+  (`e66ec60e7`), which import the module from `TerminalCore-lib`.
+- Packages are restored with the `nuget.exe` (7.6) of Terminal's `main`; the branch's 4.1 can't read `.slnx` files.
+- Release only: one warm-up build and then 3 timed builds per variant, alternated.
+
+**Full builds.** Medians; GB and MB are 2^30 and 2^20 bytes:
+
+| | master | consume mixins | change |
+|-|-|-|-|
+| build time | 982 s | 982 s | +0.1% |
+| CPU time, all processes | 5,301 s | 5,198 s | -1.9% |
+| peak commit, all processes together | 9.26 GB | 9.11 GB | -1.7% |
+| peak commit of the largest single process | 2.79 GB | 2.69 GB | -3.7% |
+| `.ifc` | 363 MB | 253 MB | -30.3% |
+| `.pch` | 14.46 GB | 14.43 GB | -0.2% |
+| `.pdb` | 3.67 GB | 3.38 GB | -7.9% |
+| `.obj` | 3.02 GB | 3.02 GB | -0.3% |
+| `.lib` | 1.77 GB | 1.78 GB | +0.7% |
+| `.iobj` and `.ipdb` (incremental LTCG) | 2.44 GB | 2.33 GB | -4.6% |
+| generated projection files | 1.09 GB | 1.13 GB | +3.8% |
+| DLLs and EXEs | 310 MB | 310 MB | +0.2% |
+| all build outputs | 27.4 GB | 26.9 GB | -1.8% |
+
+The ranges of the build times overlap (969-1,006 s and 953-1,006 s); those of the CPU times (5,272-5,368 s and
+5,180-5,229 s) and of the peak memory (9.24-9.28 GB and 9.04-9.13 GB) don't.
+
+**Modules.** As in [C++20 modules](#c20-modules), the modules get smaller: the 323 IFCs of `CppWinRTModule` from 302 to
+218 MB (-28%; the median module by 30%, and the 27 modules over 1 MB by 7-48%), and the modules of Terminal's
+components, built by the C++/WinRT projects, from 60 to 35 MB (-42%). The largest:
+
+| module | master | consume mixins | change |
+|-|-|-|-|
+| `winrt.Windows.UI.Xaml` (a cycle of 14 namespaces) | 68.5 MB | 51.8 MB | -24% |
+| `winrt.Windows.ApplicationModel` (a cycle of 58 namespaces) | 65.0 MB | 42.6 MB | -34% |
+| `winrt.Windows.Media.Audio` | 16.3 MB | 10.1 MB | -38% |
+| `winrt.Microsoft.UI.Xaml.Controls` (WinUI 2) | 11.7 MB | 9.1 MB | -22% |
+| `winrt.Microsoft.Web.WebView2.Core` | 4.0 MB | 2.4 MB | -41% |
+| `std`, `winrt_base`, `winrt_numerics`, and `winrt.Windows.Foundation` | 39.3 MB | 39.3 MB | +0.1% |
+
+The module builder and the largest consumer, each rebuilt alone with its references already built (like Visual Studio's
+*Project Only* rebuild), in a job object, median of 3, alternated:
+
+| project | build time | CPU time | peak commit |
+|-|-|-|-|
+| `CppWinRTModule`: generates the projection and compiles its 323 modules | 98.8 → 91.8 s (-7%) | 290 → 280 s (-3%) | 1,199 → 975 MB (-19%) |
+| `TerminalAppLib`: the largest consumer | 108.5 → 104.7 s (-3.5%) | 272 → 258 s (-5%) | 4,999 → 4,761 MB (-5%) |
+
+`TerminalAppLib`'s rebuild also runs the XAML compiler, MIDL, and its projections, and compiles its sources in parallel;
+its largest single process peaks at 948 MB instead of 1,020 MB (-7%).
+
+With modules, the projection is compiled once instead of into every project's PCH, so it is a small part of the build:
+`CppWinRTModule` compiles it in about 100 s of a 980 s build, and the projects' PCHs no longer contain it. The consume
+mixins still make its modules 28% smaller and its rebuild 7% faster with 19% less memory, and they make the PDBs 8%
+smaller. But the whole build's CPU time and peak memory improve by only 2%, and its time doesn't change measurably.
+`CppWinRTModule`'s object files grow from 323 to 355 MB (+10%), like the module object files of
+[C++20 modules](#c20-modules); those of the other projects shrink slightly, so all object files change by -0.3%.
+
+**Correctness.** Both variants build with no errors and the same 181 warnings, none from the compiler (resource
+indexing, the XAML compiler, the linker, and packaging). The unit tests give identical results: 6,900 tests pass and 2
+are skipped in each build, including the C++/WinRT tests of `TerminalApp` (51), `TerminalCore` (54), `SettingsModel`
+(142), and `Control` (29). The 76 tests of `TerminalApp.LocalTests` are blocked in both, as above.
+
 ### Runtime
 
 Release (`/O2 /GL`, LTCG), in-process objects, nanoseconds per operation, median of 3 interleaved rounds:
@@ -1410,7 +1495,9 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
   clang. With `WINRT_DIAGNOSTICS`, the query counts by name are identical except for the `auto_revoke` case above.
 - Windows Terminal (17 C++/WinRT projects that author XAML controls and runtime classes on top of WinUI 2, with C++20
   and `WINRT_LEAN_AND_MEAN`) builds in Release and Debug with no source changes, no errors, and the same warnings as
-  with master, and its unit tests give identical results (see [Windows Terminal](#windows-terminal)).
+  with master, and its unit tests give identical results (see [Windows Terminal](#windows-terminal)). So does a
+  prototype of Terminal that imports the projection as C++20 modules, in Release (see
+  [Windows Terminal with C++20 modules](#windows-terminal-with-c20-modules)).
 
 ## Compatibility
 
