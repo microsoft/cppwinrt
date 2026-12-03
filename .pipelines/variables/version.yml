@@ -5,7 +5,7 @@ parameters:
     
 variables:
   MajorVersion: "3"
-  MinorVersion: "0"
+  MinorVersion: "1"
   VersionDate: $[format('{0:yyMMdd}', pipeline.startTime)]
   VersionCounter: $[counter(variables['VersionDate'], 1)]
   BuildVersion: $(MajorVersion).$(MinorVersion).$(VersionDate).$(VersionCounter)
