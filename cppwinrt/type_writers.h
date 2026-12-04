@@ -271,6 +271,18 @@ namespace cppwinrt
             case ConstantType::UInt32:
                 write_value(value.ValueUInt32());
                 break;
+            case ConstantType::Boolean:
+            case ConstantType::Char:
+            case ConstantType::Int8:
+            case ConstantType::UInt8:
+            case ConstantType::Int16:
+            case ConstantType::UInt16:
+            case ConstantType::Int64:
+            case ConstantType::UInt64:
+            case ConstantType::Float32:
+            case ConstantType::Float64:
+            case ConstantType::String:
+            case ConstantType::Class:
             default:
                 throw std::invalid_argument("Unexpected constant type");
             }
@@ -516,7 +528,18 @@ namespace cppwinrt
                 },
                 [&](GenericTypeIndex var)
                 {
-                    write(generic_param_stack.back()[var.index]);
+                    if (generic_param_stack.empty())
+                    {
+                        throw_invalid("Invalid generic type parameter index ", std::to_string(var.index), ": no generic parameter context is active");
+                    }
+
+                    auto const& generic_params = generic_param_stack.back();
+                    if (var.index >= generic_params.size())
+                    {
+                        throw_invalid("Invalid generic type parameter index ", std::to_string(var.index), ": only ", std::to_string(generic_params.size()), " generic parameters are available");
+                    }
+
+                    write(generic_params[var.index]);
                 },
                     [&](auto&& type)
                 {
