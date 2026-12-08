@@ -6,6 +6,9 @@ on:
     branches:
       - master
 
+permissions:
+  contents: read
+
 jobs:
   check-line-endings:
     name: Enforce .gitattributes line endings
