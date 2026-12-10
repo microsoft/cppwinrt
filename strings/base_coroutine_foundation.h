@@ -227,6 +227,8 @@ WINRT_EXPORT namespace winrt::impl
     };
 #endif
 
+    // The require_ versions are for types that require an async interface rather than having it as their default interface.
+    // They convert to the interface, which queries for it.
     inline auto direct_Windows_Foundation_IAsyncAction::get() const
     {
         impl::wait_get(static_cast<Windows::Foundation::IAsyncAction const&>(*this));
@@ -236,6 +238,18 @@ WINRT_EXPORT namespace winrt::impl
         impl::wait_get_bypass_sta_check(static_cast<Windows::Foundation::IAsyncAction const&>(*this));
     }
     inline auto direct_Windows_Foundation_IAsyncAction::wait_for(Windows::Foundation::TimeSpan const& timeout) const
+    {
+        return impl::wait_for(static_cast<Windows::Foundation::IAsyncAction const&>(*this), timeout);
+    }
+    inline auto require_Windows_Foundation_IAsyncAction::get() const
+    {
+        impl::wait_get(static_cast<Windows::Foundation::IAsyncAction const&>(*this));
+    }
+    inline auto require_Windows_Foundation_IAsyncAction::get_unchecked() const
+    {
+        impl::wait_get_bypass_sta_check(static_cast<Windows::Foundation::IAsyncAction const&>(*this));
+    }
+    inline auto require_Windows_Foundation_IAsyncAction::wait_for(Windows::Foundation::TimeSpan const& timeout) const
     {
         return impl::wait_for(static_cast<Windows::Foundation::IAsyncAction const&>(*this), timeout);
     }
@@ -255,6 +269,21 @@ WINRT_EXPORT namespace winrt::impl
     {
         return impl::wait_for(static_cast<Windows::Foundation::IAsyncOperation<TResult> const&>(*this), timeout);
     }
+    template <typename TResult>
+    auto require_Windows_Foundation_IAsyncOperation<TResult>::get() const
+    {
+        return impl::wait_get(static_cast<Windows::Foundation::IAsyncOperation<TResult> const&>(*this));
+    }
+    template <typename TResult>
+    auto require_Windows_Foundation_IAsyncOperation<TResult>::get_unchecked() const
+    {
+        return impl::wait_get_bypass_sta_check(static_cast<Windows::Foundation::IAsyncOperation<TResult> const&>(*this));
+    }
+    template <typename TResult>
+    auto require_Windows_Foundation_IAsyncOperation<TResult>::wait_for(Windows::Foundation::TimeSpan const& timeout) const
+    {
+        return impl::wait_for(static_cast<Windows::Foundation::IAsyncOperation<TResult> const&>(*this), timeout);
+    }
 
     template <typename TProgress>
     auto direct_Windows_Foundation_IAsyncActionWithProgress<TProgress>::get() const
@@ -268,6 +297,21 @@ WINRT_EXPORT namespace winrt::impl
     }
     template <typename TProgress>
     auto direct_Windows_Foundation_IAsyncActionWithProgress<TProgress>::wait_for(Windows::Foundation::TimeSpan const& timeout) const
+    {
+        return impl::wait_for(static_cast<Windows::Foundation::IAsyncActionWithProgress<TProgress> const&>(*this), timeout);
+    }
+    template <typename TProgress>
+    auto require_Windows_Foundation_IAsyncActionWithProgress<TProgress>::get() const
+    {
+        impl::wait_get(static_cast<Windows::Foundation::IAsyncActionWithProgress<TProgress> const&>(*this));
+    }
+    template <typename TProgress>
+    auto require_Windows_Foundation_IAsyncActionWithProgress<TProgress>::get_unchecked() const
+    {
+        impl::wait_get_bypass_sta_check(static_cast<Windows::Foundation::IAsyncActionWithProgress<TProgress> const&>(*this));
+    }
+    template <typename TProgress>
+    auto require_Windows_Foundation_IAsyncActionWithProgress<TProgress>::wait_for(Windows::Foundation::TimeSpan const& timeout) const
     {
         return impl::wait_for(static_cast<Windows::Foundation::IAsyncActionWithProgress<TProgress> const&>(*this), timeout);
     }
@@ -287,68 +331,20 @@ WINRT_EXPORT namespace winrt::impl
     {
         return impl::wait_for(static_cast<Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress> const&>(*this), timeout);
     }
-
-    // Types that require an async interface (rather than having it as their default interface) query for it first, as
-    // the forwarders that cppwinrt generates for the interface's own methods do.
-    inline auto require_Windows_Foundation_IAsyncAction::get() const
-    {
-        Windows::Foundation::IAsyncAction{ impl::as_abi<Windows::Foundation::IAsyncAction>(*(void* const*)this, impl::guid_v<Windows::Foundation::IAsyncAction>), take_ownership_from_abi }.get();
-    }
-    inline auto require_Windows_Foundation_IAsyncAction::get_unchecked() const
-    {
-        Windows::Foundation::IAsyncAction{ impl::as_abi<Windows::Foundation::IAsyncAction>(*(void* const*)this, impl::guid_v<Windows::Foundation::IAsyncAction>), take_ownership_from_abi }.get_unchecked();
-    }
-    inline auto require_Windows_Foundation_IAsyncAction::wait_for(Windows::Foundation::TimeSpan const& timeout) const
-    {
-        return Windows::Foundation::IAsyncAction{ impl::as_abi<Windows::Foundation::IAsyncAction>(*(void* const*)this, impl::guid_v<Windows::Foundation::IAsyncAction>), take_ownership_from_abi }.wait_for(timeout);
-    }
-
-    template <typename TResult>
-    auto require_Windows_Foundation_IAsyncOperation<TResult>::get() const
-    {
-        return Windows::Foundation::IAsyncOperation<TResult>{ impl::as_abi<Windows::Foundation::IAsyncOperation<TResult>>(*(void* const*)this, impl::guid_v<Windows::Foundation::IAsyncOperation<TResult>>), take_ownership_from_abi }.get();
-    }
-    template <typename TResult>
-    auto require_Windows_Foundation_IAsyncOperation<TResult>::get_unchecked() const
-    {
-        return Windows::Foundation::IAsyncOperation<TResult>{ impl::as_abi<Windows::Foundation::IAsyncOperation<TResult>>(*(void* const*)this, impl::guid_v<Windows::Foundation::IAsyncOperation<TResult>>), take_ownership_from_abi }.get_unchecked();
-    }
-    template <typename TResult>
-    auto require_Windows_Foundation_IAsyncOperation<TResult>::wait_for(Windows::Foundation::TimeSpan const& timeout) const
-    {
-        return Windows::Foundation::IAsyncOperation<TResult>{ impl::as_abi<Windows::Foundation::IAsyncOperation<TResult>>(*(void* const*)this, impl::guid_v<Windows::Foundation::IAsyncOperation<TResult>>), take_ownership_from_abi }.wait_for(timeout);
-    }
-
-    template <typename TProgress>
-    auto require_Windows_Foundation_IAsyncActionWithProgress<TProgress>::get() const
-    {
-        Windows::Foundation::IAsyncActionWithProgress<TProgress>{ impl::as_abi<Windows::Foundation::IAsyncActionWithProgress<TProgress>>(*(void* const*)this, impl::guid_v<Windows::Foundation::IAsyncActionWithProgress<TProgress>>), take_ownership_from_abi }.get();
-    }
-    template <typename TProgress>
-    auto require_Windows_Foundation_IAsyncActionWithProgress<TProgress>::get_unchecked() const
-    {
-        Windows::Foundation::IAsyncActionWithProgress<TProgress>{ impl::as_abi<Windows::Foundation::IAsyncActionWithProgress<TProgress>>(*(void* const*)this, impl::guid_v<Windows::Foundation::IAsyncActionWithProgress<TProgress>>), take_ownership_from_abi }.get_unchecked();
-    }
-    template <typename TProgress>
-    auto require_Windows_Foundation_IAsyncActionWithProgress<TProgress>::wait_for(Windows::Foundation::TimeSpan const& timeout) const
-    {
-        return Windows::Foundation::IAsyncActionWithProgress<TProgress>{ impl::as_abi<Windows::Foundation::IAsyncActionWithProgress<TProgress>>(*(void* const*)this, impl::guid_v<Windows::Foundation::IAsyncActionWithProgress<TProgress>>), take_ownership_from_abi }.wait_for(timeout);
-    }
-
     template <typename TResult, typename TProgress>
     auto require_Windows_Foundation_IAsyncOperationWithProgress<TResult, TProgress>::get() const
     {
-        return Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress>{ impl::as_abi<Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress>>(*(void* const*)this, impl::guid_v<Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress>>), take_ownership_from_abi }.get();
+        return impl::wait_get(static_cast<Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress> const&>(*this));
     }
     template <typename TResult, typename TProgress>
     auto require_Windows_Foundation_IAsyncOperationWithProgress<TResult, TProgress>::get_unchecked() const
     {
-        return Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress>{ impl::as_abi<Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress>>(*(void* const*)this, impl::guid_v<Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress>>), take_ownership_from_abi }.get_unchecked();
+        return impl::wait_get_bypass_sta_check(static_cast<Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress> const&>(*this));
     }
     template <typename TResult, typename TProgress>
     auto require_Windows_Foundation_IAsyncOperationWithProgress<TResult, TProgress>::wait_for(Windows::Foundation::TimeSpan const& timeout) const
     {
-        return Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress>{ impl::as_abi<Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress>>(*(void* const*)this, impl::guid_v<Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress>>), take_ownership_from_abi }.wait_for(timeout);
+        return impl::wait_for(static_cast<Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress> const&>(*this), timeout);
     }
 }
 

@@ -1039,7 +1039,7 @@ namespace cppwinrt
         direct,
         require,
         overrides,
-        legacy, // the declaration style of IFooOverridesT<D> and fast class bases, which keep their CRTP form
+        plain, // a plain member declaration: the members of IFooOverridesT<D>, and a fast ABI class's base class members
     };
 
     // Turns a type name as written by the writer, e.g. "winrt::Windows::Foundation::Collections::IVector<T>", into the name of
@@ -1084,33 +1084,6 @@ namespace cppwinrt
         bool overrides{};
     };
 
-    // The (non-generic) interfaces that other interfaces require, e.g. an IFooStatics that IFooStatics2 requires
-    static std::set<std::pair<std::string_view, std::string_view>> const& get_required_interfaces(cache const& c)
-    {
-        static auto const required = [&]
-        {
-            std::set<std::pair<std::string_view, std::string_view>> result;
-
-            for (auto&& [type_namespace, members] : c.namespaces())
-            {
-                for (auto&& type : members.interfaces)
-                {
-                    for (auto&& impl : type.InterfaceImpl())
-                    {
-                        if (impl.Interface().type() != TypeDefOrRef::TypeSpec)
-                        {
-                            result.insert(get_type_namespace_and_name(impl.Interface()));
-                        }
-                    }
-                }
-            }
-
-            return result;
-        }();
-
-        return required;
-    }
-
     // An interface needs a require_X mixin if some type may require it as a non-default interface. Interfaces that are not
     // exclusive to a class may be required by anything, and any interface may be required by another interface. Otherwise,
     // an exclusive interface needs one if its class implements it non-defaultly (including protected interfaces), or if it
@@ -1132,7 +1105,7 @@ namespace cppwinrt
         }
 
         consume_usage usage{};
-        usage.require = get_required_interfaces(type.get_cache()).count({ type.TypeNamespace(), type.TypeName() }) != 0;
+        usage.require = settings.required_interfaces.count({ type.TypeNamespace(), type.TypeName() }) != 0;
         auto const interface_name = type_name(type);
 
         for (auto&& impl : class_type.InterfaceImpl())
@@ -1347,7 +1320,36 @@ namespace cppwinrt
         }
     }
 
-    static void write_consume_definition(writer& w, TypeDef const& type, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name)
+    // Forwarders of require_X (and the overridable defaults of overrides_X) QueryInterface for X and call its direct_X.
+    // Non-generic forwarders name direct_X explicitly, so a same-named member of an interface X requires can't interfere.
+    // A noexcept forwarder terminates if the QueryInterface fails, rather than crashing on a null pointer.
+    static void write_consume_forwarder(writer& w, TypeDef const& type, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name, std::string_view const& prefix)
+    {
+        auto method_name = get_name(method);
+        method_signature signature{ method };
+        auto async_types_guard = w.push_async_types(signature.is_async());
+        auto const generic = !empty(generics);
+
+        auto format = R"(    %auto %%%::%(%) const% { return %{ impl::as_abi<%>(*(void* const*)this, impl::guid_v<%>), take_ownership_from_abi }.%%(%); }
+)";
+
+        w.write(format,
+            generic ? w.write_temp("template <%> ", bind<write_generic_typenames>(generics)) : std::string{ "inline " },
+            prefix,
+            type_impl_name,
+            generic ? w.write_temp("<%>", bind_list(", ", generics)) : std::string{},
+            method_name,
+            bind<write_consume_params>(signature),
+            is_noexcept(method) ? " noexcept" : "",
+            type,
+            type,
+            type,
+            generic ? std::string{} : w.write_temp("direct_%::", type_impl_name),
+            method_name,
+            bind<write_consume_args>(signature));
+    }
+
+    static void write_consume_definition(writer& w, TypeDef const& type, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name, consume_usage const& usage)
     {
         auto method_name = get_name(method);
         method_signature signature{ method };
@@ -1417,35 +1419,18 @@ namespace cppwinrt
                 method_name,
                 bind<write_consume_args>(signature));
         }
-    }
 
-    // Forwarders of require_X (and the overridable defaults of overrides_X) QueryInterface for X and call its direct_X.
-    // Non-generic forwarders name direct_X explicitly, so a same-named member of an interface X requires can't interfere.
-    // As before, a noexcept forwarder terminates if the QueryInterface fails rather than crashing on a null pointer.
-    static void write_consume_forwarder(writer& w, TypeDef const& type, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name, std::string_view const& prefix)
-    {
-        auto method_name = get_name(method);
-        method_signature signature{ method };
-        auto async_types_guard = w.push_async_types(signature.is_async());
-        auto const generic = !empty(generics);
+        // The forwarders call the direct_X definition above, so they follow it
+        if (usage.require)
+        {
+            write_consume_forwarder(w, type, method, generics, type_impl_name, "require_");
+        }
 
-        auto format = R"(    %auto %%%::%(%) const% { return %{ impl::as_abi<%>(*(void* const*)this, impl::guid_v<%>), take_ownership_from_abi }.%%(%); }
-)";
-
-        w.write(format,
-            generic ? w.write_temp("template <%> ", bind<write_generic_typenames>(generics)) : std::string{ "inline " },
-            prefix,
-            type_impl_name,
-            generic ? w.write_temp("<%>", bind_list(", ", generics)) : std::string{},
-            method_name,
-            bind<write_consume_params>(signature),
-            is_noexcept(method) ? " noexcept" : "",
-            type,
-            type,
-            type,
-            generic ? std::string{} : w.write_temp("direct_%::", type_impl_name),
-            method_name,
-            bind<write_consume_args>(signature));
+        // overrides_X declares only X's own methods, not those that a fast ABI default interface adds
+        if (usage.overrides && method.Parent() == type)
+        {
+            write_consume_forwarder(w, type, method, generics, type_impl_name, "overrides_");
+        }
     }
 
     static void write_consume_fast_base_definition(writer& w, MethodDef const& method, TypeDef const& class_type, TypeDef const& base_type)
@@ -1500,70 +1485,65 @@ namespace cppwinrt
 
         auto type_namespace = type.TypeNamespace();
         auto type_impl_name = get_impl_name(type_namespace, type_name);
-        std::vector<MethodDef> methods;
+        auto const usage = get_consume_usage(type);
 
         for (auto&& method : type.MethodList())
         {
-            methods.push_back(method);
+            write_consume_definition(w, type, method, generics, type_impl_name, usage);
         }
 
-        // A fast default interface also exposes the methods of the class's exclusive interfaces through its vtable
-        if (settings.fastabi)
+        if (!settings.fastabi)
         {
-            if (auto pair = settings.fastabi_cache.find(type); pair != settings.fastabi_cache.end())
+            return;
+        }
+
+        auto pair = settings.fastabi_cache.find(type);
+
+        if (pair == settings.fastabi_cache.end())
+        {
+            return;
+        }
+
+        for (auto&& [name, info] : get_interfaces(w, pair->second))
+        {
+            if (info.is_default)
             {
-                for (auto&& [name, info] : get_interfaces(w, pair->second))
-                {
-                    if (info.is_default)
-                    {
-                        continue;
-                    }
-
-                    if (!info.fastabi)
-                    {
-                        break;
-                    }
-
-                    for (auto&& method : info.type.MethodList())
-                    {
-                        methods.push_back(method);
-                    }
-                }
+                continue;
             }
-        }
 
-        for (auto&& method : methods)
-        {
-            write_consume_definition(w, type, method, generics, type_impl_name);
-        }
-
-        auto const usage = get_consume_usage(type);
-
-        if (usage.require)
-        {
-            for (auto&& method : methods)
+            if (!info.fastabi)
             {
-                write_consume_forwarder(w, type, method, generics, type_impl_name, "require_");
+                break;
             }
-        }
 
-        if (usage.overrides)
-        {
-            for (auto&& method : type.MethodList())
+            for (auto&& method : info.type.MethodList())
             {
-                write_consume_forwarder(w, type, method, generics, type_impl_name, "overrides_");
+                write_consume_definition(w, type, method, generics, type_impl_name, usage);
             }
         }
     }
 
-    // Members that cppwinrt adds to particular interfaces. They are written into both direct_X and require_X. IIterator`1 and
-    // IBindableIterator operators are members of the interface struct instead (write_interface_extensions), and begin() and
-    // end() of IIterable`1 and IBindableIterable are members of every type that requires them (write_iterable_members).
+    // Members that cppwinrt adds to particular interfaces. They are written into both direct_X and require_X, except that the
+    // iterator operators, which replace the iterator itself when it reaches the end, are only members of the iterator
+    // interface (its direct_X). begin() and end() of IIterable`1 and IBindableIterable are members of every type that
+    // requires the iterable instead (write_iterable_members).
     static void write_consume_extensions(writer& w, TypeDef const& type, consume_kind kind)
     {
         type_name type_name(type);
 
-        if (type_name == "Windows.Storage.Streams.IBuffer")
+        if (type_name == "Windows.UI.Xaml.Interop.IBindableIterator")
+        {
+            // defined in base_xaml_typename.h, where IBindableIterator is complete
+            if (kind == consume_kind::direct)
+            {
+                w.write(R"(
+        Windows::UI::Xaml::Interop::IBindableIterator& operator++();
+        Windows::Foundation::IInspectable operator*() const;
+        void operator++(int);
+)");
+            }
+        }
+        else if (type_name == "Windows.Storage.Streams.IBuffer")
         {
             w.write(R"(
         auto data() const
@@ -1586,6 +1566,33 @@ namespace cppwinrt
         }
 )");
         }
+        else if (type_name == "Windows.Foundation.Collections.IIterator`1")
+        {
+            if (kind == consume_kind::direct)
+            {
+                w.write(R"(
+        auto& operator++()
+        {
+            if (!MoveNext())
+            {
+                static_cast<Windows::Foundation::Collections::IIterator<T>&>(*this) = nullptr;
+            }
+
+            return static_cast<Windows::Foundation::Collections::IIterator<T>&>(*this);
+        }
+
+        T operator*() const
+        {
+            return Current();
+        }
+
+        void operator++(int)
+        {
+            ++(*this);
+        }
+)");
+            }
+        }
         else if (type_name == "Windows.Foundation.Collections.IKeyValuePair`2")
         {
             w.write(R"(
@@ -1602,24 +1609,13 @@ namespace cppwinrt
         }
         else if (type_name == "Windows.Foundation.Collections.IMapView`2")
         {
-            if (kind == consume_kind::require)
-            {
-                w.write(R"(
-        auto TryLookup(param_type<K> const& key) const
-        {
-            return Windows::Foundation::Collections::IMapView<K, V>{ impl::as_abi<Windows::Foundation::Collections::IMapView<K, V>>(*(void* const*)this, impl::guid_v<Windows::Foundation::Collections::IMapView<K, V>>), take_ownership_from_abi }.TryLookup(key);
-        }
-)");
-            }
-            else
-            {
-                w.write(R"(
+            w.write(R"(
         auto TryLookup(param_type<K> const& key) const
         {
             if constexpr (std::is_base_of_v<Windows::Foundation::IUnknown, V>)
             {
                 V result{ nullptr };
-                impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMapView<K, V>>**)this)->Lookup(get_abi(key), put_abi(result)));
+                impl::check_hresult_allow_bounds(WINRT_IMPL_SHIM(Windows::Foundation::Collections::IMapView<K, V>)->Lookup(get_abi(key), put_abi(result)));
                 return result;
             }
             else
@@ -1627,7 +1623,7 @@ namespace cppwinrt
                 std::optional<V> result;
                 V value{ empty_value<V>() };
 
-                if (0 == impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMapView<K, V>>**)this)->Lookup(get_abi(key), put_abi(value))))
+                if (0 == impl::check_hresult_allow_bounds(WINRT_IMPL_SHIM(Windows::Foundation::Collections::IMapView<K, V>)->Lookup(get_abi(key), put_abi(value))))
                 {
                     result = std::move(value);
                 }
@@ -1636,33 +1632,16 @@ namespace cppwinrt
             }
         }
 )");
-            }
         }
         else if (type_name == "Windows.Foundation.Collections.IMap`2")
         {
-            if (kind == consume_kind::require)
-            {
-                w.write(R"(
-        auto TryLookup(param_type<K> const& key) const
-        {
-            return Windows::Foundation::Collections::IMap<K, V>{ impl::as_abi<Windows::Foundation::Collections::IMap<K, V>>(*(void* const*)this, impl::guid_v<Windows::Foundation::Collections::IMap<K, V>>), take_ownership_from_abi }.TryLookup(key);
-        }
-
-        auto TryRemove(param_type<K> const& key) const
-        {
-            return Windows::Foundation::Collections::IMap<K, V>{ impl::as_abi<Windows::Foundation::Collections::IMap<K, V>>(*(void* const*)this, impl::guid_v<Windows::Foundation::Collections::IMap<K, V>>), take_ownership_from_abi }.TryRemove(key);
-        }
-)");
-            }
-            else
-            {
-                w.write(R"(
+            w.write(R"(
         auto TryLookup(param_type<K> const& key) const
         {
             if constexpr (std::is_base_of_v<Windows::Foundation::IUnknown, V>)
             {
                 V result{ nullptr };
-                impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMap<K, V>>**)this)->Lookup(get_abi(key), put_abi(result)));
+                impl::check_hresult_allow_bounds(WINRT_IMPL_SHIM(Windows::Foundation::Collections::IMap<K, V>)->Lookup(get_abi(key), put_abi(result)));
                 return result;
             }
             else
@@ -1670,7 +1649,7 @@ namespace cppwinrt
                 std::optional<V> result;
                 V value{ empty_value<V>() };
 
-                if (0 == impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMap<K, V>>**)this)->Lookup(get_abi(key), put_abi(value))))
+                if (0 == impl::check_hresult_allow_bounds(WINRT_IMPL_SHIM(Windows::Foundation::Collections::IMap<K, V>)->Lookup(get_abi(key), put_abi(value))))
                 {
                     result = std::move(value);
                 }
@@ -1681,10 +1660,9 @@ namespace cppwinrt
 
         auto TryRemove(param_type<K> const& key) const
         {
-            return 0 == impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMap<K, V>>**)this)->Remove(get_abi(key)));
+            return 0 == impl::check_hresult_allow_bounds(WINRT_IMPL_SHIM(Windows::Foundation::Collections::IMap<K, V>)->Remove(get_abi(key)));
         }
 )");
-            }
         }
         else if (type_name == "Windows.Foundation.IAsyncAction")
         {
@@ -1737,31 +1715,10 @@ namespace cppwinrt
         using difference_type = std::ptrdiff_t;
         using pointer = void;
         using reference = T;
-
-        auto& operator++()
-        {
-            if (!this->MoveNext())
-            {
-                *this = nullptr;
-            }
-
-            return *this;
-        }
-
-        T operator*() const
-        {
-            return this->Current();
-        }
-
-        void operator++(int)
-        {
-            ++(*this);
-        }
 )");
         }
         else if (type_name == "Windows.UI.Xaml.Interop.IBindableIterator")
         {
-            // defined in base_xaml_typename.h, after MoveNext and Current
             w.write(R"(
         using iterator_concept = std::input_iterator_tag;
         using iterator_category = std::input_iterator_tag;
@@ -1769,10 +1726,6 @@ namespace cppwinrt
         using difference_type = std::ptrdiff_t;
         using pointer = void;
         using reference = Windows::Foundation::IInspectable;
-
-        IBindableIterator& operator++();
-        Windows::Foundation::IInspectable operator*() const;
-        void operator++(int);
 )");
         }
         else if (type_name == "Windows.Foundation.IReference`1")
@@ -2449,7 +2402,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         }
     }
 
-    // The begin() and end() of an iterable composable class use the implementation type, as consume_IIterable<D> did
+    // The begin() and end() of an iterable composable class use the implementation type (a fast_iterator when it has GetAt)
     static void write_class_override_iterable(writer& w, get_interfaces_t const& interfaces)
     {
         for (auto&& [name, info] : interfaces)
@@ -2630,20 +2583,22 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
                     type_name,
                     type_name,
                     info.type,
-                    bind_each<write_consume_declaration>(info.type.MethodList(), consume_kind::legacy));
+                    bind_each<write_consume_declaration>(info.type.MethodList(), consume_kind::plain));
             }
         }
     }
 
     static void write_class_override_usings(writer& w, get_interfaces_t const& required_interfaces)
     {
-        std::map<std::string_view, std::map<std::string, interface_info>> method_usage;
+        // XxxT follows this namespace's definitions, so members from its own interfaces are always deduced here, and they're
+        // listed first (see write_class_usings).
+        std::map<std::string_view, std::map<std::pair<bool, std::string>, interface_info>> method_usage;
 
-        for (auto&& interface_desc : required_interfaces)
+        for (auto&& [interface_name, info] : required_interfaces)
         {
-            for (auto&& method : interface_desc.second.type.MethodList())
+            for (auto&& method : info.type.MethodList())
             {
-                method_usage[get_name(method)].insert(interface_desc);
+                method_usage[get_name(method)].emplace(std::pair{ info.type.TypeNamespace() != w.type_namespace, interface_name }, info);
             }
         }
 
@@ -2654,10 +2609,10 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
                 continue;
             }
 
-            for (auto&& [interface_name, info] : interfaces)
+            for (auto&& [key, info] : interfaces)
             {
                 w.write("        using impl::%::%;\n",
-                    get_consume_name(info.overridable ? "overrides_" : "require_", interface_name),
+                    get_consume_name(info.overridable ? "overrides_" : "require_", key.second),
                     method_name);
             }
         }
@@ -2726,13 +2681,15 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         auto self_name = w.write_temp("%", type);
         auto interfaces_plus_self = get_interfaces(w, type);
         interfaces_plus_self.emplace_back(type_name, interface_info{ type });
-        std::map<std::string_view, std::set<std::string>> method_usage;
+
+        // Members from this namespace's own interfaces are listed last (see write_class_usings)
+        std::map<std::string_view, std::set<std::pair<bool, std::string>>> method_usage;
 
         for (auto&& [interface_name, info] : interfaces_plus_self)
         {
             for (auto&& method : info.type.MethodList())
             {
-                method_usage[get_name(method)].insert(interface_name);
+                method_usage[get_name(method)].insert({ info.type.TypeNamespace() == w.type_namespace, interface_name });
             }
         }
 
@@ -2743,7 +2700,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
                 continue;
             }
 
-            for (auto&& interface_name : interfaces)
+            for (auto&& [own_namespace, interface_name] : interfaces)
             {
                 w.write("        using impl::%::%;\n",
                     interface_name == type_name ? get_consume_name("direct_", self_name) : get_consume_name("require_", interface_name),
@@ -2756,25 +2713,24 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
     {
         auto default_interface = get_default_interface(type);
         auto default_interface_name = w.write_temp("%", default_interface);
-        std::map<std::string_view, std::set<std::string>> method_usage;
+
+        // When interfaces declare members with the same name and parameters, MSVC rejects a class whose using-declaration of
+        // one with a deduced return type follows that of one whose return type isn't deduced yet. This namespace's definitions
+        // follow its classes, so members from its own interfaces are never deduced here, and they're listed last.
+        std::map<std::string_view, std::map<std::string, bool>> method_usage;
 
         for (auto&& [interface_name, info] : get_interfaces(w, type))
         {
             if (!info.is_protected && !info.overridable)
             {
-                if (info.defaulted && !info.base)
+                // The default interface's using-declaration also brings in the members of the interfaces it requires
+                auto const& name = info.defaulted && !info.base ? default_interface_name : interface_name;
+                auto const own_namespace = info.type.TypeNamespace() == w.type_namespace;
+
+                for (auto&& method : info.type.MethodList())
                 {
-                    for (auto&& method : info.type.MethodList())
-                    {
-                        method_usage[get_name(method)].insert(default_interface_name);
-                    }
-                }
-                else
-                {
-                    for (auto&& method : info.type.MethodList())
-                    {
-                        method_usage[get_name(method)].insert(interface_name);
-                    }
+                    auto& usage = method_usage[get_name(method)].try_emplace(name, own_namespace).first->second;
+                    usage = usage && own_namespace;
                 }
             }
         }
@@ -2786,19 +2742,27 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
                 continue;
             }
 
-            for (auto&& interface_name : interfaces)
+            for (auto const own_namespace : { false, true })
             {
-                if (default_interface_name == interface_name)
+                for (auto&& [interface_name, interface_own_namespace] : interfaces)
                 {
-                    w.write("        using %::%;\n",
-                        interface_name,
-                        method_name);
-                }
-                else
-                {
-                    w.write("        using impl::%::%;\n",
-                        get_consume_name("require_", interface_name),
-                        method_name);
+                    if (interface_own_namespace != own_namespace)
+                    {
+                        continue;
+                    }
+
+                    if (default_interface_name == interface_name)
+                    {
+                        w.write("        using %::%;\n",
+                            interface_name,
+                            method_name);
+                    }
+                    else
+                    {
+                        w.write("        using impl::%::%;\n",
+                            get_consume_name("require_", interface_name),
+                            method_name);
+                    }
                 }
             }
         }
@@ -3331,7 +3295,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
                     break;
                 }
 
-                w.write_each<write_consume_declaration>(info.type.MethodList(), consume_kind::legacy);
+                w.write_each<write_consume_declaration>(info.type.MethodList(), consume_kind::plain);
             }
         }
     }

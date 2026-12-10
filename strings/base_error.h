@@ -547,13 +547,18 @@ WINRT_EXPORT namespace winrt::impl
         return result;
     }
 
-    // Shared helpers called by the consume mixins of the projection (see code_writers.h)
+    // Helpers for the code that cppwinrt generates for projected types (the consume mixins, see code_writers.h). The
+    // projection's headers define thousands of their callers as inline functions, which are compiled wherever the headers
+    // are included, so these are deliberately cheap to call and to instantiate:
+    // - check_abi checks the result of a projected method's ABI call. The generated bodies call it rather than check_hresult,
+    //   so that they don't each evaluate check_hresult's source location argument; errors are reported at this location in
+    //   base.h instead.
+    // - try_as_abi and as_abi query a projected object's ABI pointer and return the raw result. They do what impl::try_as
+    //   and impl::as do without the overloads and result wrappers that make those much costlier to instantiate once per
+    //   interface. The function templates only name the queried type, so that WINRT_DIAGNOSTICS counts queries by name.
     inline void check_abi(std::int32_t const result)
     {
-        if (result < 0)
-        {
-            check_hresult(result);
-        }
+        check_hresult(result);
     }
 
     inline void* try_as_abi(void* const ptr, guid const& id) noexcept
@@ -580,8 +585,6 @@ WINRT_EXPORT namespace winrt::impl
         return result;
     }
 
-    // To names the interface or class being queried for, so that WINRT_DIAGNOSTICS can count queries by name. The
-    // consume mixins compile these for every interface they require, so each instantiation only forwards.
     template <typename To>
     void* try_as_abi(void* const ptr, guid const& id) noexcept
     {

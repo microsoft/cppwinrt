@@ -3,8 +3,8 @@
 This document describes a change to the code that cppwinrt generates to give projected types their methods and
 conversions: the CRTP *consume templates* (`impl::consume_t<D, I>`, `impl::require<D, I...>`, `impl::base<D, B...>`)
 are replaced with non-template *consume mixins*. It records the goals, the generated code before and after for each part
-of the design, the alternatives that were measured, the results across build scenarios, compatibility notes, future
-work, and a proposed PR staging plan.
+of the design, the alternatives that were measured, the results across build scenarios, compatibility notes, and future
+work.
 
 It is intended for cppwinrt maintainers and contributors. It assumes familiarity with using C++/WinRT, but not with the
 generated headers: [Background](#background) introduces them, and each part of the [Design](#design) shows the generated
@@ -573,14 +573,14 @@ interface's methods (through `IMapControl`) and one `require_R` per required int
 mixins, and the same call is rejected the same way:
 
 ```cpp
-    using IMapControl::Style;
     using impl::require_Windows_UI_Xaml_IFrameworkElement::Style;
+    using IMapControl::Style;
 ```
 
 ```
-error C2668: 'winrt::impl::require_Windows_UI_Xaml_IFrameworkElement::Style': ambiguous call to overloaded function
-note: could be 'winrt::Windows::UI::Xaml::Style winrt::impl::require_Windows_UI_Xaml_IFrameworkElement::Style(void) const'
-note: or       'winrt::Windows::UI::Xaml::Controls::Maps::MapStyle winrt::impl::direct_Windows_UI_Xaml_Controls_Maps_IMapControl::Style(void) const'
+error C2668: 'winrt::impl::direct_Windows_UI_Xaml_Controls_Maps_IMapControl::Style': ambiguous call to overloaded function
+note: could be 'winrt::Windows::UI::Xaml::Controls::Maps::MapStyle winrt::impl::direct_Windows_UI_Xaml_Controls_Maps_IMapControl::Style(void) const'
+note: or       'winrt::Windows::UI::Xaml::Style winrt::impl::require_Windows_UI_Xaml_IFrameworkElement::Style(void) const'
 note: while trying to match the argument list '()'
 ```
 
@@ -595,6 +595,20 @@ A name found in two bases without a using-declaration is still `C2385` (ambiguou
 A conformance suite (12 placements of a colliding member, with the same and with different signatures) gives the same
 results as master: every same-signature call is rejected. `MapControl::Style()` is the only such ambiguity in the
 Windows platform projection.
+
+The order of the using-declarations doesn't matter to name lookup, but it matters to MSVC 14.52 and later, which reject
+a class (C3779, "a function that returns 'auto' cannot be used before it is defined") when the using-declaration of a
+member whose `auto` return type is already deduced follows that of a same-signature member whose return type isn't
+deduced yet; 14.44 accepts it. On master, both candidates were members of consume template specializations, which
+aren't deduced until a call instantiates them, and that can't happen before the class body. A mixin's member is deduced
+as soon as its namespace's header has been included: `require_Windows_UI_Xaml_IFrameworkElement::Style()` usually is by
+the time `MapControl` is defined, because `Windows.UI.Xaml.h` is included first as a parent namespace (or imported as a
+module), and `IMapControl::Style()` never is, because a namespace's definitions follow its `.1.h` and `.2.h`. So
+cppwinrt lists the members of a header's own namespace last (first in `XxxT<D>`, which follows that namespace's
+definitions), and an undeduced member never precedes a deduced one with the same signature. A collision between members
+of two other namespaces could still depend on include order, but none exists in the Windows SDK, the OS metadata, or
+WinUI 2.8. Declaring the mixins' methods with their return types would make the order irrelevant, but `auto` makes
+calling a method whose namespace header isn't included a compile error rather than a link error.
 
 ### Events and `auto_revoke`
 
@@ -755,21 +769,24 @@ auto direct_Windows_Foundation_IAsyncOperation<TResult>::get() const
 template <typename TResult>
 auto require_Windows_Foundation_IAsyncOperation<TResult>::get() const
 {
-    return Windows::Foundation::IAsyncOperation<TResult>{ impl::as_abi<Windows::Foundation::IAsyncOperation<TResult>>(
-        *(void* const*)this, impl::guid_v<Windows::Foundation::IAsyncOperation<TResult>>), take_ownership_from_abi }.get();
+    return impl::wait_get(static_cast<Windows::Foundation::IAsyncOperation<TResult> const&>(*this));
 }
 ```
 
-The same applies to:
+In `direct_X`, the cast is to the object itself; in `require_X`, it calls `operator X()`, which queries for the
+interface, as the cast through `D` did before. The same applies to:
 
 - `get_unchecked()` and `wait_for()` of the four `IAsync*` interfaces, in `base_coroutine_foundation.h`;
-- `IMap`/`IMapView` `TryLookup` and `TryRemove`, which call the ABI directly in `direct_X` and forward through a query
-  in `require_X`;
+- `IMap`/`IMapView` `TryLookup` and `TryRemove`, whose code is unchanged: the `WINRT_IMPL_SHIM` macro they use to reach
+  the ABI no longer casts through `D`, so it gets the object's own pointer in `direct_X` and a queried temporary's in
+  `require_X`;
 - `IBuffer::data()` and `IMemoryBufferReference::data()`, which reinterpret the object as `IUnknown` to query for the
   byte access interface.
 
-The iterator operators of `IIterator<T>` are members of the `IIterator<T>` interface type itself, the only type used as
-the iterator. Those of `IBindableIterator` are declared on it and defined in `base_xaml_typename.h`.
+The iterator operators of `IIterator<T>` and `IBindableIterator` set the iterator itself to null when it reaches the end,
+so they are only members of `direct_X`, which only the iterator interface derives from. Those of `IIterator<T>` cast to
+`IIterator<T>&` instead of `D&`; those of `IBindableIterator` are defined in `base_xaml_typename.h`, where
+`IBindableIterator` is complete.
 
 ### Composable implementation types
 
@@ -923,19 +940,23 @@ records the file and line of its caller (and in Debug builds, the function name)
 ```cpp
 inline void check_abi(std::int32_t const result)
 {
-    if (result < 0)
-    {
-        check_hresult(result);
-    }
+    check_hresult(result);
 }
 
 inline void* try_as_abi(void* const ptr, guid const& id) noexcept; // QueryInterface; null if ptr is null or on failure
 inline void* as_abi(void* const ptr, guid const& id);              // QueryInterface; null if ptr is null, throws on failure
 ```
 
-The generated method bodies call `check_abi` rather than `check_hresult`, so that the thousands of inline bodies don't
-each build a source location. Errors are reported at the location in `check_abi`, instead of the one in
-`consume_general`.
+The existing helpers would work, but they cost much more here, because the generated code calls these from thousands of
+non-template inline functions, which are compiled wherever the headers are included, whether or not they are called
+(measured in [Helpers: existing vs new](#helpers-existing-vs-new)):
+
+- `check_abi` takes the ABI's `std::int32_t` result and has no default argument. If each method body called
+  `check_hresult` instead, every body would build and evaluate its own source location (and convert its result to
+  `hresult`). Errors are reported at the location in `check_abi`, in `base.h`, as they were at the one in
+  `consume_general`.
+- `try_as_abi` and `as_abi` do what `impl::try_as<To>` and `impl::as<To>` do, but take an interface ID and return the
+  raw pointer, without the overloads, traits, and result wrappers that those instantiate for every queried interface.
 
 ### `WINRT_DIAGNOSTICS`
 
@@ -1069,6 +1090,31 @@ On the real projection, with the forwarders' `as_abi` calls written three ways (
 | `impl::as_abi<X>(p)` with `guid_of<X>()` inside | 640.1 MB | 803.8 MB | 903 MB |
 
 Build time differs by at most 0.1-0.3 s.
+
+### Helpers: existing vs new
+
+The generated code could use the existing `impl::try_as<X>(p)`, `impl::as<X>(p)`, and `check_hresult` instead of
+`try_as_abi`, `as_abi`, and `check_abi`. Each variant was measured on the real projection after rebasing onto master at
+`4a514fad`, with MSVC 14.52, Debug, median of 3:
+
+| | Blank App PCH, C++17: time / size / peak memory | `Windows.UI.Xaml.Controls.h` TU, C++17: time / peak memory | Blank App PCH, C++20: time / size / peak memory |
+|-|-|-|-|
+| master | 23.0 s / 1,081 MB / 1,196 MB | 17.2 s / 946 MB | 28.0 s / 1,150 MB / 1,269 MB |
+| **consume mixins** | **18.0 s / 772 MB / 870 MB** | **12.9 s / 678 MB** | **20.4 s / 840 MB / 939 MB** |
+| with `impl::try_as<X>` and `impl::as<X>` | 20.5 s / 850 MB / 978 MB | 14.6 s / 746 MB | |
+| with `check_hresult` in each method body | 18.6 s / 775 MB / 872 MB | 13.0 s / 679 MB | 21.2 s / 851 MB / 951 MB |
+
+`impl::try_as` and `impl::as` would give back half of the time saved: each forwarder and conversion is compiled
+eagerly, and instantiates them, their overload resolution and traits, and their result wrapper for its interface or class
+(1,451 required interfaces and 345 base classes in the Blank App PCH). `check_hresult` matters most in C++20, where the
+default argument `slim_source_location::current()` is a `consteval` call of the source location intrinsics, evaluated
+anew at each of the 6,211 call sites in the Blank App PCH. In a header of 6,000 such method bodies, each call of
+`check_hresult` instead of `check_abi` adds 173 µs and 1.5 KB of PCH in C++20, and 38 µs and 0.5 KB in C++17.
+
+`check_hresult` would also move the reported error location. Observed with `winrt_throw_hresult_handler`, in C++20,
+when `IMap::Lookup` fails: master reports `winrt/base.h`, function `consume_general`; the consume mixins report
+`winrt/base.h`, function `check_abi`; `check_hresult` in each body would report the method's line in
+`winrt/Windows.Foundation.Collections.h`, and in Debug its name (`Lookup`). None of them reports the caller's location.
 
 ## Results
 
@@ -1505,10 +1551,13 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
   function pointers to projected methods still work (the methods are not templates).
 - **ABI and layout.** Unchanged: projected objects are one pointer; implementation types keep their size.
 - **Internals.** `impl::consume`, `impl::consume_t`, `impl::require`, `impl::require_one`, `impl::base`,
-  `impl::base_one`, `impl::consume_general`, `impl::consume_noexcept`, `impl::consume_noexcept_remove_overload`, and
-  `WINRT_IMPL_SHIM` are removed; code that names them (such as `test/old_tests/UnitTests/casts.cpp`) must use the new
-  names.
+  `impl::base_one`, `impl::consume_general`, `impl::consume_noexcept`, and `impl::consume_noexcept_remove_overload` are
+  removed; code that names them (such as `test/old_tests/UnitTests/casts.cpp`) must use the new names.
+  `WINRT_IMPL_SHIM` no longer refers to `D`.
 - **Behavior.** `auto_revoke` through a required interface makes one fewer `QueryInterface` call.
+- **Iterator operators.** `++` and `*` are members of `IIterator<T>` and `IBindableIterator` themselves, through their
+  `direct_X`. A class that implements one of them as a non-default interface no longer has them; no class in the
+  Windows platform projection does.
 - **Implementation types.** Names declared by `implements<>` (`QueryInterface`, `AddRef`, `Release`, `GetIids`, ...)
   now hide same-named projected methods in `XxxT<D>` instead of being ambiguous with them, because the mixins are bases
   of `root_implements`. No composable class in the Windows platform projection has such a method (`Release` exists only
@@ -1521,7 +1570,7 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
   (`operator impl::producer_ref<Base>`), both without `QueryInterface`. The fast default interface's `direct_X` has the
   methods of the class's fast interfaces, as `consume_X<D>` did, and the fast base declarations are generated as before.
   See [Validation](#validation).
-- **Generated files** are 2.6% larger on disk (62.5 vs 60.9 MB), mostly forwarder definitions.
+- **Generated files** are 3.4% larger on disk (63.1 vs 61.0 MB), mostly forwarder definitions.
 
 ## Future work
 
@@ -1545,28 +1594,3 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
 - **Fast ABI base class events (existing bug).** For a fast ABI class whose fast ABI base class has an event,
   `write_consume_fast_base_definition` emits `impl::make_event_revoker<D, ...>` in a non-template inline function, where
   `D` is undeclared, so the header doesn't compile. Master has the same code; no test has such an event.
-
-## PR staging plan
-
-The branch's first code commit (`WINRT_DIAGNOSTICS` keyed by IID) and its last (restoring name-keyed diagnostics)
-cancel out and should be dropped, folding the templated helpers into the first PR:
-
-0. **Tests that hold before and after** (`test/test_fast/Composition.cpp`, `test/test_slow/Composition.cpp`,
-   `test/old_tests/UnitTests/Composable.cpp`, `test/test/generic_types.cpp`). The `QueryInterface` counts of the fast and
-   ordinary ABI, composable implementation types with other bases, and the layout of generic interfaces. They don't
-   depend on this change, so they can land first and show that the later PRs keep the behavior.
-1. **QueryInterface helpers and `composing_mixins`** (`strings/base_error.h`, `strings/base_implements.h`, with the
-   layout checks of the composing outer). Additive; no generated-code change, so reviewable on its own.
-2. **Consume mixins in the generator** (`cppwinrt/code_writers.h`, `component_writers.h`, `file_writers.h`, with the
-   per-class layout checks; the strings whose definitions move with the generated code: `base_collections.h`,
-   `base_coroutine_foundation.h`, `base_xaml_typename.h`; `test/old_tests/UnitTests/casts.cpp`; this document). This has
-   to be one change: removing the CRTP bases from classes also requires moving `XxxT<D>` and component bases, or else
-   generating both shapes in the interim.
-3. **Remove the CRTP consume machinery** (`strings/base_meta.h`, `base_windows.h`, `base_macros.h`).
-
-Size: generator +587/-407 lines (mostly `code_writers.h`), strings +215/-147, tests +2/-2 in the change itself, and
-tests +134/-4 in PR 0.
-
-Validation still to do before opening PRs: the v143 (VS 2022) toolset, and the WinUI 3 (`Microsoft.UI.Xaml` of the
-Windows App SDK) projection, both for correctness and to confirm the gains. Windows Terminal covers WinUI 2 and the
-Windows SDK metadata that projects normally use (its projections are generated from the SDK 10.0.26100 contracts).

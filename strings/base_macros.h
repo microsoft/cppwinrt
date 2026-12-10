@@ -20,6 +20,10 @@
 #define WINRT_IMPL_COROUTINES
 #endif // __cpp_lib_coroutine
 
+// The ABI pointer of interface I in a member that cppwinrt adds to direct_I (the object itself) or require_I (a temporary I
+// that the conversion queries for, which lasts until the end of the full-expression)
+#define WINRT_IMPL_SHIM(...) (*(abi_t<__VA_ARGS__>**)&static_cast<__VA_ARGS__ const&>(*this))
+
 #ifndef WINRT_EXPORT
 #ifdef WINRT_IMPL_BUILD_MODULE
 #define WINRT_EXPORT export extern "C++"

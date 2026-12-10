@@ -125,26 +125,23 @@ WINRT_EXPORT namespace winrt::impl
     {
         static constexpr Windows::UI::Xaml::Interop::TypeKind value = Windows::UI::Xaml::Interop::TypeKind::Primitive;
     };
-}
 
-WINRT_EXPORT namespace winrt::Windows::UI::Xaml::Interop
-{
-    inline IBindableIterator& IBindableIterator::operator++()
+    inline Windows::UI::Xaml::Interop::IBindableIterator& direct_Windows_UI_Xaml_Interop_IBindableIterator::operator++()
     {
         if (!MoveNext())
         {
-            *this = nullptr;
+            static_cast<Windows::UI::Xaml::Interop::IBindableIterator&>(*this) = nullptr;
         }
 
-        return *this;
+        return static_cast<Windows::UI::Xaml::Interop::IBindableIterator&>(*this);
     }
 
-    inline Windows::Foundation::IInspectable IBindableIterator::operator*() const
+    inline Windows::Foundation::IInspectable direct_Windows_UI_Xaml_Interop_IBindableIterator::operator*() const
     {
         return Current();
     }
 
-    inline void IBindableIterator::operator++(int)
+    inline void direct_Windows_UI_Xaml_Interop_IBindableIterator::operator++(int)
     {
         ++(*this);
     }
