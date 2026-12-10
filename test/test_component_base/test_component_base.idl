@@ -21,4 +21,25 @@ namespace test_component_base
         void HierarchyB_Method();
         void HierarchyB_TestInnerProtected();
     }
+
+    // For testing only; API authors use the feature macros that the build generates.
+    feature_name Feature_AlwaysDisabled = { AlwaysDisabled, TRUE };
+
+    // Feature staging always disables the members in the feature block, so that classes deriving from this one in
+    // another component don't get them (see test_component_derived.VelocityDerived).
+    unsealed runtimeclass VelocityBase
+    {
+        VelocityBase();
+
+        void EnabledMethod();
+        overridable void EnabledOverridable();
+        protected void EnabledProtected();
+
+        [feature(Feature_AlwaysDisabled)]
+        {
+            void DisabledMethod();
+            overridable void DisabledOverridable();
+            protected void DisabledProtected();
+        }
+    }
 }

@@ -461,11 +461,13 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="VelocityDerived.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Nested.HierarchyC.h" />
     <ClInclude Include="Nested.HierarchyD.h" />
     <ClInclude Include="pch.h" />
+    <ClInclude Include="VelocityDerived.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="exports.def" />

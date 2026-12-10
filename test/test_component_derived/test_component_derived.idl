@@ -21,4 +21,11 @@ namespace test_component_derived
             void HierarchyD_Method();
         }
     }
+
+    runtimeclass VelocityDerived : test_component_base.VelocityBase
+    {
+        VelocityDerived();
+
+        void CallEnabledMembers();
+    }
 }
