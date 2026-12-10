@@ -237,7 +237,7 @@ namespace cppwinrt
             }
         }
 
-        write_namespace_special(w, ns);
+        write_namespace_special(w, ns, members);
 
         write_close_file_guard(w);
         // The #ifndef WINRT_IMPORT_MODULE / #endif pair spans across w.swap().

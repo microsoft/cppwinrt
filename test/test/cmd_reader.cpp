@@ -50,6 +50,7 @@ TEST_CASE("cmd_reader")
         { "filter", 0 },
         { "name", 0, 1 },
         { "verbose", 0, 0 },
+        { "include_file", 0 },
     };
 
     // input and output
@@ -150,5 +151,17 @@ TEST_CASE("cmd_reader")
         REQUIRE_FALSE(args.exists("filter"));
         REQUIRE_FALSE(args.exists("name"));
         REQUIRE_FALSE(args.exists("verbose"));
+    }
+
+    {
+        const char* argv[] = { "progname", "-in", "example.winmd", "@respfile.txt" };
+        REQUIRE_THROWS_WITH(reader(_countof(argv), argv, options), "Cannot read response file 'respfile.txt'");
+    }
+
+    {
+        const char* argv[] = { "progname", "@respfile.txt" };
+        response_file rf{ "-in example.winmd -include_file \"types with spaces.txt\"" };
+        reader args = rf.create_reader(_countof(argv), argv, options);
+        REQUIRE(args.values("include_file") == std::vector<std::string>{ "types with spaces.txt" });
     }
 }
