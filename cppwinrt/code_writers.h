@@ -1188,7 +1188,7 @@ namespace cppwinrt
             type,
             method_name);
 
-        if (kind == consume_kind::direct)
+        if (kind == consume_kind::direct || kind == consume_kind::require)
         {
             // auto_revoke overloads are member templates in both direct_X and require_X, so overload resolution treats a
             // name collision between them the same way it treats one between ordinary methods
@@ -1196,17 +1196,6 @@ namespace cppwinrt
                 method_name,
                 method_name,
                 bind<write_consume_params>(signature));
-        }
-        else if (kind == consume_kind::require)
-        {
-            w.write("        template <typename W = %> [[nodiscard]] auto %(auto_revoke_t, %) const { return W{ impl::as_abi<%>(*(void* const*)this, impl::guid_v<%>), take_ownership_from_abi }.%(auto_revoke, %); }\n",
-                type,
-                method_name,
-                bind<write_consume_params>(signature),
-                type,
-                type,
-                method_name,
-                bind<write_consume_args>(signature));
         }
         else
         {
@@ -1320,33 +1309,51 @@ namespace cppwinrt
         }
     }
 
-    // Forwarders of require_X (and the overridable defaults of overrides_X) QueryInterface for X and call its direct_X.
-    // Non-generic forwarders name direct_X explicitly, so a same-named member of an interface X requires can't interfere.
-    // A noexcept forwarder terminates if the QueryInterface fails, rather than crashing on a null pointer.
-    static void write_consume_forwarder(writer& w, TypeDef const& type, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name, std::string_view const& prefix)
+    // Forwarders of require_X (and the overridable defaults of overrides_X) call direct_X's method on the X that
+    // winrt_impl_as() queries for. Non-generic forwarders name direct_X explicitly, so a same-named member of an interface
+    // X requires can't interfere. A noexcept forwarder terminates if the query fails, rather than crashing on a null pointer.
+    static void write_consume_forwarder(writer& w, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name, consume_kind kind)
     {
         auto method_name = get_name(method);
         method_signature signature{ method };
         auto async_types_guard = w.push_async_types(signature.is_async());
         auto const generic = !empty(generics);
+        auto const template_prefix = generic ? w.write_temp("template <%> ", bind<write_generic_typenames>(generics)) : std::string{};
+        auto const template_args = generic ? w.write_temp("<%>", bind_list(", ", generics)) : std::string{};
+        auto const direct = generic ? std::string{} : w.write_temp("direct_%::", type_impl_name);
+        std::string_view const prefix = kind == consume_kind::require ? "require_" : "overrides_";
 
-        auto format = R"(    %auto %%%::%(%) const% { return %{ impl::as_abi<%>(*(void* const*)this, impl::guid_v<%>), take_ownership_from_abi }.%%(%); }
+        auto format = R"(    %auto %%%::%(%) const% { return winrt_impl_as().%%(%); }
 )";
 
         w.write(format,
-            generic ? w.write_temp("template <%> ", bind<write_generic_typenames>(generics)) : std::string{ "inline " },
+            generic ? template_prefix : std::string{ "inline " },
             prefix,
             type_impl_name,
-            generic ? w.write_temp("<%>", bind_list(", ", generics)) : std::string{},
+            template_args,
             method_name,
             bind<write_consume_params>(signature),
             is_noexcept(method) ? " noexcept" : "",
-            type,
-            type,
-            type,
-            generic ? std::string{} : w.write_temp("direct_%::", type_impl_name),
+            direct,
             method_name,
             bind<write_consume_args>(signature));
+
+        if (is_add_overload(method) && kind == consume_kind::require)
+        {
+            format = R"(    %template <typename R> auto %%%::%(auto_revoke_t, %) const { return winrt_impl_as().%%(auto_revoke, %); }
+)";
+
+            w.write(format,
+                template_prefix,
+                prefix,
+                type_impl_name,
+                template_args,
+                method_name,
+                bind<write_consume_params>(signature),
+                direct,
+                method_name,
+                bind<write_consume_args>(signature));
+        }
     }
 
     static void write_consume_definition(writer& w, TypeDef const& type, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name, consume_usage const& usage)
@@ -1423,13 +1430,13 @@ namespace cppwinrt
         // The forwarders call the direct_X definition above, so they follow it
         if (usage.require)
         {
-            write_consume_forwarder(w, type, method, generics, type_impl_name, "require_");
+            write_consume_forwarder(w, method, generics, type_impl_name, consume_kind::require);
         }
 
         // overrides_X declares only X's own methods, not those that a fast ABI default interface adds
         if (usage.overrides && method.Parent() == type)
         {
-            write_consume_forwarder(w, type, method, generics, type_impl_name, "overrides_");
+            write_consume_forwarder(w, method, generics, type_impl_name, consume_kind::overrides);
         }
     }
 
@@ -1788,7 +1795,9 @@ namespace cppwinrt
             format = R"(%    struct require_%
     {
         operator %() const noexcept;
-%%%    };
+%%%    private:
+        % winrt_impl_as() const;
+    };
 )";
 
             w.write(format,
@@ -1797,26 +1806,33 @@ namespace cppwinrt
                 type,
                 bind_each<write_consume_declaration>(type.MethodList(), consume_kind::require),
                 bind<write_fast_consume_declarations>(type, consume_kind::require),
-                bind<write_consume_extensions>(type, consume_kind::require));
+                bind<write_consume_extensions>(type, consume_kind::require),
+                type);
         }
 
         if (usage.overrides)
         {
             format = R"(    struct overrides_%
     {
-%    };
+%    private:
+        % winrt_impl_as() const;
+    };
 )";
 
             w.write(format,
                 impl_name,
-                bind_each<write_consume_declaration>(type.MethodList(), consume_kind::overrides));
+                bind_each<write_consume_declaration>(type.MethodList(), consume_kind::overrides),
+                type);
         }
     }
 
-    // operator X() of require_X, defined once X is complete
-    static void write_require_conversion(writer& w, TypeDef const& type)
+    // The queries of require_X and overrides_X for X, defined once X is complete. operator X() returns null if the object
+    // doesn't implement X. winrt_impl_as(), which the forwarders call, throws instead.
+    static void write_consume_queries(writer& w, TypeDef const& type)
     {
-        if (!get_consume_usage(type).require)
+        auto const usage = get_consume_usage(type);
+
+        if (!usage.require && !usage.overrides)
         {
             return;
         }
@@ -1830,16 +1846,43 @@ namespace cppwinrt
             type_name = remove_tick(type_name);
         }
 
-        auto format = R"(    %require_%%::operator %() const noexcept { return { impl::try_as_abi<%>(*(void* const*)this, impl::guid_v<%>), take_ownership_from_abi }; }
+        auto const impl_name = get_impl_name(type.TypeNamespace(), type_name);
+
+        if (usage.require)
+        {
+            auto const template_prefix = empty(generics) ? std::string{ "inline " } : w.write_temp("template <%> ", bind<write_generic_typenames>(generics));
+            auto const template_args = empty(generics) ? std::string{} : w.write_temp("<%>", bind_list(", ", generics));
+
+            auto format = R"(    %require_%%::operator %() const noexcept { return { impl::try_as_abi<%>(*(void* const*)this, impl::guid_v<%>), take_ownership_from_abi }; }
+    %% require_%%::winrt_impl_as() const { return { impl::as_abi<%>(*(void* const*)this, impl::guid_v<%>), take_ownership_from_abi }; }
 )";
 
-        w.write(format,
-            empty(generics) ? std::string{ "inline " } : w.write_temp("template <%> ", bind<write_generic_typenames>(generics)),
-            get_impl_name(type.TypeNamespace(), type_name),
-            empty(generics) ? std::string{} : w.write_temp("<%>", bind_list(", ", generics)),
-            type,
-            type,
-            type);
+            w.write(format,
+                template_prefix,
+                impl_name,
+                template_args,
+                type,
+                type,
+                type,
+                template_prefix,
+                type,
+                impl_name,
+                template_args,
+                type,
+                type);
+        }
+
+        if (usage.overrides)
+        {
+            auto format = R"(    inline % overrides_%::winrt_impl_as() const { return { impl::as_abi<%>(*(void* const*)this, impl::guid_v<%>), take_ownership_from_abi }; }
+)";
+
+            w.write(format,
+                type,
+                impl_name,
+                type,
+                type);
+        }
     }
 
     static void write_base_declaration(writer& w, TypeDef const& type)

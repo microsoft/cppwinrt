@@ -284,8 +284,8 @@ A PCH or module interface stores every one of these specializations, which is a 
 
 **After.** Each interface `X` that some type may require gets one non-template struct `impl::require_X`, shared by every
 interface and class that requires `X`. It has the conversion to `X`, and a *forwarder* for each of `X`'s methods. A
-forwarder queries the object for `X`, calls `direct_X`'s method on the result, and releases the result when that
-temporary is destroyed:
+forwarder calls `direct_X`'s method on the result of the private `winrt_impl_as()`, which queries the object for `X`,
+and releases the result when that temporary is destroyed:
 
 ```cpp
 // impl/Windows.UI.Xaml.0.h
@@ -294,6 +294,8 @@ struct require_Windows_UI_Xaml_IDependencyObject2
     operator IDependencyObject2() const noexcept;
     auto RegisterPropertyChangedCallback(DependencyProperty const& dp, DependencyPropertyChangedCallback const& callback) const;
     auto UnregisterPropertyChangedCallback(DependencyProperty const& dp, std::int64_t token) const;
+private:
+    IDependencyObject2 winrt_impl_as() const;
 };
 
 // impl/Windows.UI.Xaml.1.h, after the interface types are complete
@@ -301,22 +303,30 @@ inline require_Windows_UI_Xaml_IDependencyObject2::operator IDependencyObject2()
 {
     return { impl::try_as_abi<IDependencyObject2>(*(void* const*)this, impl::guid_v<IDependencyObject2>), take_ownership_from_abi };
 }
+inline IDependencyObject2 require_Windows_UI_Xaml_IDependencyObject2::winrt_impl_as() const
+{
+    return { impl::as_abi<IDependencyObject2>(*(void* const*)this, impl::guid_v<IDependencyObject2>), take_ownership_from_abi };
+}
 
 // Windows.UI.Xaml.h
 inline auto require_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback(
     DependencyProperty const& dp, DependencyPropertyChangedCallback const& callback) const
 {
-    return IDependencyObject2{ impl::as_abi<IDependencyObject2>(*(void* const*)this, impl::guid_v<IDependencyObject2>), take_ownership_from_abi }
-        .direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback(dp, callback);
+    return winrt_impl_as().direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback(dp, callback);
 }
 ```
 
-The conversion uses `try_as_abi`, which returns null if the object doesn't implement `X`, as `try_as` did; the
-forwarders use `as_abi`, which throws, as `consume_general` did. A forwarder of a non-generic `X` names `direct_X`'s
-method explicitly (`.direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback`), so that the call
-always reaches `X`'s own method through `X`'s pointer. Otherwise, if an interface that `X` requires had a method with the
-same name and parameters, `X`'s using-declarations (see [Name collisions stay ambiguous](#name-collisions-stay-ambiguous))
-would make the call ambiguous. However many types require `X`, a TU compiles `require_X` once.
+The conversion uses `try_as_abi`, which returns null if the object doesn't implement `X`, as `try_as` did;
+`winrt_impl_as()` uses `as_abi`, which throws, as `consume_general` did. The query is written once per mixin rather than
+in each of its forwarders (see [Forwarders: shared query vs inline query](#forwarders-shared-query-vs-inline-query)).
+A class derives from many mixins, each with its own `winrt_impl_as()`, but a forwarder's call finds its own mixin's,
+because name lookup starts in the class that the forwarder is a member of. The `winrt_impl_` prefix, used for the
+generator's other internal names, keeps it from colliding with a projected method. A forwarder of a non-generic `X`
+names `direct_X`'s method explicitly (`.direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback`), so
+that the call always reaches `X`'s own method through `X`'s pointer. Otherwise, if an interface that `X` requires had a
+method with the same name and parameters, `X`'s using-declarations (see
+[Name collisions stay ambiguous](#name-collisions-stay-ambiguous)) would make the call ambiguous. However many types
+require `X`, a TU compiles `require_X` once.
 
 ### Base classes: `base_one<D, B>` becomes `base_C`
 
@@ -648,6 +658,9 @@ class such as `Button`, that is a second query, after the one that `consume_gene
 the interface itself. `require_X` queries once and calls `direct_X`'s overloads on the result:
 
 ```cpp
+// impl/Windows.UI.Xaml.0.h, in direct_Windows_UI_Xaml_IUIElement and in require_Windows_UI_Xaml_IUIElement
+template <typename R = PointerPressed_revoker> [[nodiscard]] auto PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const;
+
 // Windows.UI.Xaml.h
 inline auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(Input::PointerEventHandler const& handler) const
 {
@@ -663,19 +676,17 @@ inline auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(winrt::event_token
 {
     (*(abi_t<IUIElement>**)this)->remove_PointerPressed(impl::bind_in(token));
 }
-
-// impl/Windows.UI.Xaml.0.h, in require_Windows_UI_Xaml_IUIElement
-template <typename W = IUIElement> [[nodiscard]] auto PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
+template <typename R> auto require_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
 {
-    return W{ impl::as_abi<IUIElement>(*(void* const*)this, impl::guid_v<IUIElement>), take_ownership_from_abi }.PointerPressed(auto_revoke, handler);
+    return winrt_impl_as().direct_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke, handler);
 }
 ```
 
-The `auto_revoke` overloads are member templates (`template <typename R = E_revoker>` in `direct_X`,
-`template <typename W = X>` in `require_X`), so the revoker class `impl::event_revoker<X, &remove_E>`, one
-specialization per event, is only instantiated for the events that a program revokes automatically, as with master.
-Making both sides templates keeps collisions between them ambiguous. Registering with `auto_revoke` through a required
-interface now queries once instead of twice; this is the only behavior change.
+The `auto_revoke` overloads are member templates in both mixins, so the revoker class
+`impl::event_revoker<X, &remove_E>`, one specialization per event, is only instantiated for the events that a program
+revokes automatically, as with master. `require_X`'s doesn't use its template parameter; making both sides templates
+keeps collisions between them ambiguous. Registering with `auto_revoke` through a required interface now queries once
+instead of twice; this is the only behavior change.
 
 ### Generic interfaces
 
@@ -909,15 +920,14 @@ struct WINRT_IMPL_EMPTY_BASES root_implements_composing_outer<true, Mixins> : ro
 `root_implements_composing_outer<true, void>` is the former `<true>` specialization, whose only member is `m_inner`. `M`
 is an empty base at the same address, so the mixins' `*(void* const*)this` reads `m_inner`, and the forwarders query
 the inner object, as before. `overrides_X` replaces `IXxxOverridesT<D>`, with forwarders that call the inner object's
-implementation:
+implementation, through `overrides_X`'s own private `winrt_impl_as()`:
 
 ```cpp
 // Windows.UI.Xaml.Controls.h
 inline auto overrides_Windows_UI_Xaml_Controls_IContentControlOverrides::OnContentChanged(
     IInspectable const& oldContent, IInspectable const& newContent) const
 {
-    return IContentControlOverrides{ impl::as_abi<IContentControlOverrides>(*(void* const*)this, impl::guid_v<IContentControlOverrides>), take_ownership_from_abi }
-        .direct_Windows_UI_Xaml_Controls_IContentControlOverrides::OnContentChanged(oldContent, newContent);
+    return winrt_impl_as().direct_Windows_UI_Xaml_Controls_IContentControlOverrides::OnContentChanged(oldContent, newContent);
 }
 ```
 
@@ -967,10 +977,11 @@ non-template inline functions, which are compiled wherever the headers are inclu
   raw pointer, without the overloads, traits, and result wrappers that those instantiate for every queried interface.
 
 The conversions (`operator X()` and `operator C()`) use `try_as_abi`, and return null if the object doesn't implement
-the interface, as `try_as` did. The forwarders use `as_abi`, which throws the query's error as `hresult_error`, as
-`consume_general` did. A forwarder can't call through the conversion instead: on a failed query, it would call the
-method on null. Observed with `winrt_throw_hresult_handler`, in a C++20 Debug build, for a `StringMap`, and for a
-`StringMap` whose object doesn't implement `IObservableMap<String, String>`, which `StringMap` requires:
+the interface, as `try_as` did. The forwarders call `winrt_impl_as()`, which uses `as_abi`, and so throw the query's
+error as `hresult_error`, as `consume_general` did. A forwarder can't call through the conversion instead: on a failed
+query, it would call the method on null. Observed with `winrt_throw_hresult_handler`, in a C++20 Debug build, for a
+`StringMap`, and for a `StringMap` whose object doesn't implement `IObservableMap<String, String>`, which `StringMap`
+requires:
 
 | | master | consume mixins |
 |-|-|-|
@@ -987,7 +998,7 @@ Release builds report the same files and lines, without function names.
 the name of the queried interface (`get_diagnostics_info().add_query<To>()`), so an app can see what it queries and how
 often.
 
-**After.** The forwarders and conversions call thin templates on the queried interface, which count it by name and
+**After.** The conversions and `winrt_impl_as()` call thin templates on the queried interface, which count it by name and
 forward to the non-template helpers:
 
 ```cpp
@@ -1003,7 +1014,7 @@ void* as_abi(void* const ptr, guid const& id)
 ```
 
 `try_as_abi<To>` is the same. The counts are identical to master's, except for the one fewer query of `auto_revoke`
-through a required interface. Making these helpers non-template would save about 10 MB of the Blank App PCH, but
+through a required interface. Making these helpers non-template would save 8 MB and 0.6 s of the Blank App PCH, but
 diagnostics could then only report interface IDs (see
 [QueryInterface helper: template vs non-template](#queryinterface-helper-template-vs-non-template)).
 
@@ -1104,39 +1115,80 @@ header 7.6 s, PCH 440 MB. The metadata rules of [Which interfaces get mixins](#w
 
 ### QueryInterface helper: template vs non-template
 
-On the real projection, with the forwarders' `as_abi` calls written three ways (12,734 call sites):
+On the real projection, with the query helpers called three ways (4,991 call sites: 2,333 `winrt_impl_as()`, 2,284
+conversions to required interfaces, and 374 to base classes), C++17, Debug, median of 3:
 
-| | Controls.h PCH | Blank App PCH | Blank App PCH peak memory |
-|-|-|-|-|
-| non-template `impl::as_abi(p, impl::guid_v<X>)`, diagnostics keyed by IID | 622.3 MB | 787.8 MB | 882 MB |
-| **`impl::as_abi<X>(p, impl::guid_v<X>)`**, diagnostics keyed by name | 630.8 MB | 798.2 MB | 895 MB |
-| `impl::as_abi<X>(p)` with `guid_of<X>()` inside | 640.1 MB | 803.8 MB | 903 MB |
+| | Controls.h PCH | Blank App PCH: time / size / peak memory |
+|-|-|-|
+| non-template `impl::as_abi(p, impl::guid_v<X>)`, diagnostics keyed by IID | 604.3 MB | 18.25 s / 761.9 MB / 859 MB |
+| **`impl::as_abi<X>(p, impl::guid_v<X>)`**, diagnostics keyed by name | **615.6 MB** | **18.86 s / 769.9 MB / 869 MB** |
+| `impl::as_abi<X>(p)` with `guid_of<X>()` inside | 626.4 MB | 19.06 s / 782.6 MB / 883 MB |
 
-Build time differs by at most 0.1-0.3 s.
+The Blank App PCH instantiates `as_abi<X>` for 1,486 interfaces and `try_as_abi<X>` for 1,783 interfaces and classes.
 
 ### Helpers: existing vs new
 
-The generated code could use the existing `impl::try_as<X>(p)`, `impl::as<X>(p)`, and `check_hresult` instead of
-`try_as_abi`, `as_abi`, and `check_abi`. Measured on the real projection after rebasing onto master at `4a514fad`, with
-MSVC 14.52, Debug, median of 3:
+The generated code could use the existing helpers instead of `as_abi`, `try_as_abi`, and `check_abi`: query in
+`winrt_impl_as()` with `IUnknown::try_as_with_reason` and `check_hresult`, as `consume_general` did, and check each
+method's result with `check_hresult`. Measured on the real projection with MSVC 14.52, Debug, median of 3; each
+alternative was measured in the same session as consume mixins, and is shown as the difference from it:
 
 | | Blank App PCH, C++17: time / size / peak memory | Blank App PCH, C++20: time / size / peak memory |
 |-|-|-|
-| master | 25.1 s / 1,081 MB / 1,196 MB | 27.3 s / 1,150 MB / 1,269 MB |
-| **consume mixins** | **19.4 s / 772 MB / 870 MB** | **21.1 s / 840 MB / 939 MB** |
-| with `check_hresult` in each method body | 19.7 s / 775 MB / 872 MB | 21.6 s / 851 MB / 951 MB |
+| master | 24.4 s / 1,081 MB / 1,196 MB | 26.0 s / 1,150 MB / 1,269 MB |
+| **consume mixins** | **18.9 s / 770 MB / 869 MB** | **20.7 s / 838 MB / 938 MB** |
+| `try_as_with_reason` and `check_hresult` in `winrt_impl_as()` | +3.4 s / +79 MB / +109 MB | +3.7 s / +87 MB / +118 MB |
+| `check_hresult` in each method body | +0.35 s / +3 MB / +1 MB | +0.85 s / +11 MB / within 5 MB |
 
-In an earlier run, `impl::try_as` and `impl::as` added 2.5 s, 78 MB, and 108 MB of peak memory to the C++17 Blank App
-PCH, half of the time saved: each forwarder and conversion is compiled eagerly, and instantiates them, their overload
-resolution and traits, and their result wrapper for its interface or class (1,451 required interfaces and 345 base
-classes in the Blank App PCH).
+`try_as_with_reason` would give back 60-70% of the time saved and a quarter of the size. Almost none of that is the
+query itself: MSVC's `/d1reportTime` attributes 3.1 of the 3.4 s to templates instantiated for each of the 1,484
+interfaces: the member `IUnknown::try_as_with_reason<X>`, which only forwards (1.2 s), the free function it calls,
+chosen by `enable_if` (0.75 s), `is_com_interface<X>` and the traits it combines with `std::disjunction` (0.7 s),
+`guid_of<X>` and `default_interface<X>` (0.3 s), and `wrap_as_result<X>` (0.1 s). They serve the general case, where
+the queried type may be a value type to unbox, a classic COM interface to return in a `com_ptr`, or an implementation
+type. `winrt_impl_as()` knows that `X` is a projected interface, whose IID is `guid_v<X>`, and constructs `X` itself, so
+the only template it instantiates is `as_abi<X>`, whose body doesn't use `X` outside `WINRT_DIAGNOSTICS`; the helper
+templates cost 0.6 s and 8 MB in all (see
+[QueryInterface helper: template vs non-template](#queryinterface-helper-template-vs-non-template)). With the member
+doing the query itself, without the free function and its `enable_if` (a change to `base.h`), `try_as_with_reason`
+would still add 2.1 s, 34 MB, and 37 MB of peak memory in C++17.
 
-`check_hresult` in each method body would cost 0.3 s and 3 MB in C++17, and 0.5 s and 11 MB in C++20, where its
+`check_hresult` in each method body would cost 0.35 s and 3 MB in C++17, and 0.85 s and 11 MB in C++20, where its
 default argument `slim_source_location::current()` is a `consteval` call of the source location intrinsics, evaluated
-anew at each of the 6,211 call sites in the Blank App PCH. That is 5% (C++17) and 10% (C++20) of the time saved, and
-1% and 4% of the size saved. In exchange, errors would be reported at the failing method's line in its namespace header
+anew at each of the 6,211 call sites in the Blank App PCH. That is 6% (C++17) and 16% (C++20) of the time saved, and 1%
+and 3.5% of the size saved. In exchange, errors would be reported at the failing method's line in its namespace header
 (and in Debug builds, with its name) rather than in `base.h`, where master reports them too (see
 [QueryInterface helpers and error reporting](#queryinterface-helpers-and-error-reporting)).
+
+### Forwarders: shared query vs inline query
+
+`require_X` and `overrides_X` query for `X` in one private member, `winrt_impl_as()`, which their forwarders call. The
+query could instead be written into each forwarder:
+
+```cpp
+inline auto require_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback(
+    DependencyProperty const& dp, DependencyPropertyChangedCallback const& callback) const
+{
+    return IDependencyObject2{ impl::as_abi<IDependencyObject2>(*(void* const*)this, impl::guid_v<IDependencyObject2>), take_ownership_from_abi }
+        .direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback(dp, callback);
+}
+```
+
+The two build alike, because what they instantiate is per interface either way. Measured with MSVC 14.52, median of 3,
+in one session:
+
+| | query in each forwarder | **`winrt_impl_as()`** |
+|-|-|-|
+| generated files | 63.1 MB | **62.1 MB** |
+| Blank App PCH, Debug, C++17: time / size / peak memory | 18.91 s / 771.7 MB / 870 MB | **18.86 s / 769.9 MB / 869 MB** |
+| Blank App PCH, Debug, C++20 | 20.85 s / 840.0 MB / 939 MB | **20.66 s / 838.3 MB / 938 MB** |
+| code-behind / 10 mixed custom controls (`/Yu`), Debug, C++17: `.obj` | 2,239 / 5,922 KB | **2,254 / 5,935 KB** |
+| Blank App PCH, Release (`/O2 /GL`), C++17: time / size / `pch.obj` | 17.79 s / 758.9 MB / 101.8 MB | **17.80 s / 757.1 MB / 102.8 MB** |
+| linked exe's code (`.text`), Release, with / without LTCG | 103,310 / 107,966 bytes | **104,382 / 107,966 bytes** |
+
+At `/O2`, each forwarder compiles to the same instructions either way, with `winrt_impl_as()` inlined; in Debug builds,
+it is a call. With LTCG, the link-time inliner makes different choices with the extra level, which added 1% to the code
+of the release link test (see [Measurement setup](#measurement-setup)); linked without LTCG, the code is identical.
 
 ## Results
 
@@ -1563,7 +1615,9 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
   #1620/#1623).
 - A runtime test on real objects (collections, `PropertySet`, `ValueSet`, `StringMap`, JSON, `Uri`, streams, async,
   events, iterators, errors, in-process `QueryInterface` counts) produces identical output to master under MSVC and
-  clang. With `WINRT_DIAGNOSTICS`, the query counts by name are identical except for the `auto_revoke` case above.
+  clang. With `WINRT_DIAGNOSTICS`, it queries the same 31 interfaces, and the counts by name are identical except for
+  the `auto_revoke` case above, and for `IAgileObject` and `IRestrictedErrorInfo`, whose counts vary from run to run
+  with master too.
 - Windows Terminal (17 C++/WinRT projects that author XAML controls and runtime classes on top of WinUI 2, with C++20
   and `WINRT_LEAN_AND_MEAN`) builds in Release and Debug with no source changes, no errors, and the same warnings as
   with master, and its unit tests give identical results (see [Windows Terminal](#windows-terminal)). So does a
@@ -1595,7 +1649,7 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
   (`operator impl::producer_ref<Base>`), both without `QueryInterface`. The fast default interface's `direct_X` has the
   methods of the class's fast interfaces, as `consume_X<D>` did, and the fast base declarations are generated as before.
   See [Validation](#validation).
-- **Generated files** are 3.4% larger on disk (63.1 vs 61.0 MB), mostly forwarder definitions.
+- **Generated files** are 1.8% larger on disk (62.1 vs 61.0 MB), mostly forwarder definitions.
 
 ## Future work
 
@@ -1616,6 +1670,14 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
   derived from; it could use the default interface's `impl::guid_v<I>` directly (well under 1%).
 - **Nested aggregates.** `composable_C` could derive from its base class's aggregate instead of listing every mixin, as
   long as no mixin appears twice.
-- **Fast ABI base class events (existing bug).** For a fast ABI class whose fast ABI base class has an event,
+- **Cheaper `as` and `try_as`.** `IUnknown`'s `as`, `try_as`, and `try_as_with_reason` instantiate several templates
+  for each type that a TU queries with them: for `try_as_with_reason`, about 2 ms of MSVC front-end time per type (see
+  [Helpers: existing vs new](#helpers-existing-vs-new)). Their bodies are already small, so moving them into
+  non-template functions wouldn't recover much; the cost is in the templates that depend on the type (the `enable_if`
+  overload sets and the traits they test, `guid_of`, `wrap_as_result`, and the deduced return types). Doing the query
+  in the member, without the free function and its `enable_if`, saved 40% of it.
+- **Fast ABI events (existing bugs).** For a fast ABI class whose fast ABI base class has an event,
   `write_consume_fast_base_definition` emits `impl::make_event_revoker<D, ...>` in a non-template inline function, where
-  `D` is undeclared, so the header doesn't compile. Master has the same code; no test has such an event.
+  `D` is undeclared, so the header doesn't compile. Nor do some uses of an event of a fast ABI class's non-default fast
+  interface: on the class, `auto_revoke` can't construct its revoker (C2440), and on a class derived from it, the event
+  is ambiguous (C2385). Master has the same code and gives the same errors, and no test has such an event.

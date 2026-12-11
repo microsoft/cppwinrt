@@ -149,7 +149,7 @@ namespace cppwinrt
         }
         {
             auto wrap_impl = wrap_impl_namespace(w);
-            w.write_each<write_require_conversion>(members.interfaces);
+            w.write_each<write_consume_queries>(members.interfaces);
         }
         write_namespace_special_1(w, ns);
 
