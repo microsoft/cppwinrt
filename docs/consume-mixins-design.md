@@ -1484,18 +1484,15 @@ build version:
 
 | compiler | platform | configuration | builds | test executables |
 |-|-|-|-|-|
-| MSVC 14.51 (v145) | x64 | Debug | 12 of 12, no warnings | 10 run; all tests pass except `Security` |
-| MSVC 14.51 (v145) | x64 | Release | 12 of 12, no warnings; natvis (both deployments) and `test\nuget\NugetTest.sln` also build | 10 run; all tests pass except `Security` |
-| MSVC 14.51 (v145) | x86 | Debug | 12 of 12, no warnings | 10 run; all tests pass except `Security` |
-| MSVC 14.51 (v145) | x86 | Release | 12 of 12, no warnings | 10 run; all tests pass except `Security` |
-| MSVC 14.51 (v145) | arm64 | Release | 12 of 12, no warnings | built only: this machine is x64 (CI also builds them without running them) |
-| clang-cl 22.1.3 | x64 | Debug | 11 of 11, no warnings | 9 run; all tests pass except `Security` |
-| clang-cl 22.1.3 | x86 | Debug | 11 of 11, no warnings | 9 run; all tests pass except `Security` |
+| MSVC 14.52 (v145) | x64 | Debug | 12 of 12, no warnings | 10 run; all tests pass except `Security` |
+| MSVC 14.52 (v145) | x64 | Release | 12 of 12, no warnings; natvis (both deployments) and `test\nuget\NugetTest.sln` also build | 10 run; all tests pass except `Security` |
+| MSVC 14.52 (v145) | x86 | Release | 12 of 12, no warnings | 10 run; all tests pass except `Security` |
 
 The only failing test case, `test_old`'s `Security`, needs a privilege that a non-elevated shell doesn't have, and fails
-the same way on master. clang-cl has no `test_cpp20_module` (C++20 named modules need MSVC, as in CI), and runs fewer
-test cases, as in CI. The NuGet test solution's only warnings are MSBuild's (MSB3277 assembly version conflicts in its
-C# component, and one MSB8019).
+the same way on master. The NuGet test solution's only warnings are MSBuild's (MSB3277 assembly version conflicts in its
+C# component, and one MSB8019). Before the rebase onto master, x86 Debug and arm64 Release with MSVC 14.51 (arm64 built
+only, as in CI) and x64 and x86 Debug with clang-cl 22.1.3 (11 builds, without `test_cpp20_module`, as in CI) also
+built with no warnings and passed the same way; CI runs them for the pull request.
 
 These tests cover component authoring as well as consumption: `test` builds `test_component` and
 `test_component_no_pch`; `test_module_lock_none` builds `test_component_base` and `test_component_derived`, whose
@@ -1511,6 +1508,9 @@ New tests, which also hold on master:
   implementation types whose composable base isn't their first base: one derives from an unrelated class with state and
   virtual functions first, for `BaseT<D>` and for `DerivedT<D>`, and one reaches `BaseT<D>` through a class template.
 - `test`: `generic_types.cpp` checks the layout of 13 generic interface instantiations.
+- `test_component_derived`: `VelocityDerived` derives from `test_component_base.VelocityBase`, whose public,
+  overridable, and protected members in a feature block are always disabled, and checks at compile time that it has the
+  enabled members and not the disabled ones (see [Composable implementation types](#composable-implementation-types)).
 
 ### Fast ABI
 
@@ -1534,12 +1534,15 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
 ### Other checks
 
 - All 341 namespace headers compile on their own at `/W4` in C++17 and C++20 with no warnings. With the layout checks,
-  one TU including all 341 headers and two composable implementation types (`ButtonT<D>`, `PageT<D>`) compiles with
-  MSVC and clang-cl in C++17 and C++20.
+  one TU including all 341 headers and two composable implementation types (`ButtonT<D>`, `PageT<D>`, created with
+  `make`) compiles with MSVC and clang-cl in C++17 and C++20, with no warnings at `/W4`.
 - Warnings, using the recipe of #1620 (`/Wall` with its `/wd` list) on #1620's repro, a runtime test, the code-behind and
-  authoring TUs, and one TU including all 341 headers: identical warning sets to master on x64 (8,317 locations) and x86
-  (8,326); `/analyze` identical (no analyzer findings); clang identical (8,850 locations, almost all
-  `-Wnon-virtual-dtor`, tracked by #1620/#1623).
+  authoring TUs, and one TU including all 341 headers: the same 21 warning locations as master on x64 and x86 (17 C4265
+  in delegate implementations, 3 C4365 in `base.h`, and 1 C4505 in the runtime test), and `/analyze` identical (no
+  analyzer findings). One of them, C4265 on `implements_delegate<AsyncActionCompletedHandler, H>`, is reported for 5
+  more instantiations, because `IAsyncAction`'s `get()`, `get_unchecked()`, and `wait_for()` are non-template inline
+  functions now, compiled in every TU. clang identical (8,851 locations, almost all `-Wnon-virtual-dtor`, tracked by
+  #1620/#1623).
 - A runtime test on real objects (collections, `PropertySet`, `ValueSet`, `StringMap`, JSON, `Uri`, streams, async,
   events, iterators, errors, in-process `QueryInterface` counts) produces identical output to master under MSVC and
   clang. With `WINRT_DIAGNOSTICS`, the query counts by name are identical except for the `auto_revoke` case above.
