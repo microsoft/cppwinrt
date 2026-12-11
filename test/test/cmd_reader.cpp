@@ -155,7 +155,15 @@ TEST_CASE("cmd_reader")
 
     {
         const char* argv[] = { "progname", "-in", "example.winmd", "@respfile.txt" };
-        REQUIRE_THROWS_WITH(reader(_countof(argv), argv, options), "Cannot read response file 'respfile.txt'");
+        try
+        {
+            reader args{ _countof(argv), argv, options };
+            FAIL("Expected an unreadable response file error");
+        }
+        catch (std::invalid_argument const& error)
+        {
+            REQUIRE(std::string_view{ error.what() } == "Cannot read response file 'respfile.txt'");
+        }
     }
 
     {
