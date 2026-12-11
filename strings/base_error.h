@@ -548,14 +548,17 @@ WINRT_EXPORT namespace winrt::impl
     }
 
     // Helpers for the code that cppwinrt generates for projected types (the consume mixins, see code_writers.h). The
-    // projection's headers define thousands of their callers as inline functions, which are compiled wherever the headers
-    // are included, so these are deliberately cheap to call and to instantiate:
-    // - check_abi checks the result of a projected method's ABI call. The generated bodies call it rather than check_hresult,
-    //   so that they don't each evaluate check_hresult's source location argument; errors are reported at this location in
-    //   base.h instead.
+    // projection's headers call them from thousands of inline functions, which are compiled wherever the headers are
+    // included, so they are deliberately cheap to call and to instantiate:
+    // - check_abi checks the result of a projected method's ABI call. The generated bodies call it rather than
+    //   check_hresult, so that they don't each evaluate check_hresult's source location argument; errors are reported at
+    //   this location in base.h instead.
     // - try_as_abi and as_abi query a projected object's ABI pointer and return the raw result. They do what impl::try_as
-    //   and impl::as do without the overloads and result wrappers that make those much costlier to instantiate once per
-    //   interface. The function templates only name the queried type, so that WINRT_DIAGNOSTICS counts queries by name.
+    //   and impl::as do, without the overloads and result wrappers that make those much costlier to instantiate once per
+    //   interface. try_as_abi returns null if the object doesn't implement the interface; conversions use it. as_abi
+    //   throws the query's error instead, as hresult_error; method calls use it, so that calling a method of an interface
+    //   the object doesn't implement throws rather than dereferencing null. The function templates only name the queried
+    //   type, so that WINRT_DIAGNOSTICS counts queries by name.
     inline void check_abi(std::int32_t const result)
     {
         check_hresult(result);

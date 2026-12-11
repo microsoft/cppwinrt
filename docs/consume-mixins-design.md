@@ -312,8 +312,11 @@ inline auto require_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedC
 ```
 
 The conversion uses `try_as_abi`, which returns null if the object doesn't implement `X`, as `try_as` did; the
-forwarders use `as_abi`, which throws, as `consume_general` did. However many types require `X`, a TU compiles
-`require_X` once.
+forwarders use `as_abi`, which throws, as `consume_general` did. A forwarder of a non-generic `X` names `direct_X`'s
+method explicitly (`.direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback`), so that the call
+always reaches `X`'s own method through `X`'s pointer. Otherwise, if an interface that `X` requires had a method with the
+same name and parameters, `X`'s using-declarations (see [Name collisions stay ambiguous](#name-collisions-stay-ambiguous))
+would make the call ambiguous. However many types require `X`, a TU compiles `require_X` once.
 
 ### Base classes: `base_one<D, B>` becomes `base_C`
 
@@ -937,7 +940,8 @@ empty base is the aggregate, doesn't, but carries it too, on the primary templat
 **Before.** `consume_general` queried with `try_as_with_reason<To, From>` and reported errors with `check_hresult`.
 `check_hresult` has a default argument, `slim_source_location::current()` (declared in `base_meta.h`), which in C++20
 records the file and line of its caller (and in Debug builds, the function name). Since its caller was
-`consume_general`, an error from a projected method was reported at a location in `base.h`, not in the calling code.
+`consume_general`, an error from a projected method, or from the query for a required interface, was reported at a
+location in `base.h`, not at the method or in the calling code.
 
 **After.** `base_error.h` adds non-template helpers for the generated code:
 
@@ -961,6 +965,21 @@ non-template inline functions, which are compiled wherever the headers are inclu
   `consume_general`.
 - `try_as_abi` and `as_abi` do what `impl::try_as<To>` and `impl::as<To>` do, but take an interface ID and return the
   raw pointer, without the overloads, traits, and result wrappers that those instantiate for every queried interface.
+
+The conversions (`operator X()` and `operator C()`) use `try_as_abi`, and return null if the object doesn't implement
+the interface, as `try_as` did. The forwarders use `as_abi`, which throws the query's error as `hresult_error`, as
+`consume_general` did. A forwarder can't call through the conversion instead: on a failed query, it would call the
+method on null. Observed with `winrt_throw_hresult_handler`, in a C++20 Debug build, for a `StringMap`, and for a
+`StringMap` whose object doesn't implement `IObservableMap<String, String>`, which `StringMap` requires:
+
+| | master | consume mixins |
+|-|-|-|
+| `Lookup` of a missing key | `hresult_error` E_BOUNDS, reported in `base.h`, function `consume_general` | `hresult_error` E_BOUNDS, reported in `base.h`, function `check_abi` |
+| `MapChanged(handler)`, through the missing interface | `hresult_error` E_NOINTERFACE, reported in `base.h`, function `consume_general` | `hresult_error` E_NOINTERFACE, reported in `base.h`, function `as_abi` |
+| `IObservableMap<String, String> m = map;`, the missing interface | null | null |
+| `MapChanged(token)`, which is `noexcept`, through the missing interface | `std::terminate` | `std::terminate` |
+
+Release builds report the same files and lines, without function names.
 
 ### `WINRT_DIAGNOSTICS`
 
@@ -1098,27 +1117,26 @@ Build time differs by at most 0.1-0.3 s.
 ### Helpers: existing vs new
 
 The generated code could use the existing `impl::try_as<X>(p)`, `impl::as<X>(p)`, and `check_hresult` instead of
-`try_as_abi`, `as_abi`, and `check_abi`. Each variant was measured on the real projection after rebasing onto master at
-`4a514fad`, with MSVC 14.52, Debug, median of 3:
+`try_as_abi`, `as_abi`, and `check_abi`. Measured on the real projection after rebasing onto master at `4a514fad`, with
+MSVC 14.52, Debug, median of 3:
 
-| | Blank App PCH, C++17: time / size / peak memory | `Windows.UI.Xaml.Controls.h` TU, C++17: time / peak memory | Blank App PCH, C++20: time / size / peak memory |
-|-|-|-|-|
-| master | 23.0 s / 1,081 MB / 1,196 MB | 17.2 s / 946 MB | 28.0 s / 1,150 MB / 1,269 MB |
-| **consume mixins** | **18.0 s / 772 MB / 870 MB** | **12.9 s / 678 MB** | **20.4 s / 840 MB / 939 MB** |
-| with `impl::try_as<X>` and `impl::as<X>` | 20.5 s / 850 MB / 978 MB | 14.6 s / 746 MB | |
-| with `check_hresult` in each method body | 18.6 s / 775 MB / 872 MB | 13.0 s / 679 MB | 21.2 s / 851 MB / 951 MB |
+| | Blank App PCH, C++17: time / size / peak memory | Blank App PCH, C++20: time / size / peak memory |
+|-|-|-|
+| master | 25.1 s / 1,081 MB / 1,196 MB | 27.3 s / 1,150 MB / 1,269 MB |
+| **consume mixins** | **19.4 s / 772 MB / 870 MB** | **21.1 s / 840 MB / 939 MB** |
+| with `check_hresult` in each method body | 19.7 s / 775 MB / 872 MB | 21.6 s / 851 MB / 951 MB |
 
-`impl::try_as` and `impl::as` would give back half of the time saved: each forwarder and conversion is compiled
-eagerly, and instantiates them, their overload resolution and traits, and their result wrapper for its interface or class
-(1,451 required interfaces and 345 base classes in the Blank App PCH). `check_hresult` matters most in C++20, where the
+In an earlier run, `impl::try_as` and `impl::as` added 2.5 s, 78 MB, and 108 MB of peak memory to the C++17 Blank App
+PCH, half of the time saved: each forwarder and conversion is compiled eagerly, and instantiates them, their overload
+resolution and traits, and their result wrapper for its interface or class (1,451 required interfaces and 345 base
+classes in the Blank App PCH).
+
+`check_hresult` in each method body would cost 0.3 s and 3 MB in C++17, and 0.5 s and 11 MB in C++20, where its
 default argument `slim_source_location::current()` is a `consteval` call of the source location intrinsics, evaluated
-anew at each of the 6,211 call sites in the Blank App PCH. In a header of 6,000 such method bodies, each call of
-`check_hresult` instead of `check_abi` adds 173 µs and 1.5 KB of PCH in C++20, and 38 µs and 0.5 KB in C++17.
-
-`check_hresult` would also move the reported error location. Observed with `winrt_throw_hresult_handler`, in C++20,
-when `IMap::Lookup` fails: master reports `winrt/base.h`, function `consume_general`; the consume mixins report
-`winrt/base.h`, function `check_abi`; `check_hresult` in each body would report the method's line in
-`winrt/Windows.Foundation.Collections.h`, and in Debug its name (`Lookup`). None of them reports the caller's location.
+anew at each of the 6,211 call sites in the Blank App PCH. That is 5% (C++17) and 10% (C++20) of the time saved, and
+1% and 4% of the size saved. In exchange, errors would be reported at the failing method's line in its namespace header
+(and in Debug builds, with its name) rather than in `base.h`, where master reports them too (see
+[QueryInterface helpers and error reporting](#queryinterface-helpers-and-error-reporting)).
 
 ## Results
 
