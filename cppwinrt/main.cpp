@@ -1,5 +1,6 @@
 #include "pch.h"
 #include <ctime>
+#include <functional>
 #include <mutex>
 #include "strings.h"
 #include "settings.h"
@@ -27,7 +28,8 @@ namespace cppwinrt
         { "overwrite", 0, 0, {}, "Overwrite generated component files" },
         { "prefix", 0, 0, {}, "Use dotted namespace convention for component files (defaults to folders)" },
         { "pch", 0, 1, "<name>", "Specify name of precompiled header file (defaults to pch.h; use '.' to disable)" },
-        { "include", 0, option::no_max, "<prefix>", "One or more prefixes to include in input" },
+        { "include", 0, option::no_max, "<prefix>", "Include type prefixes and their dependencies (component: select templates)" },
+        { "include_file", 0, option::no_max, "<path>", "Read type prefixes from a file, one per line" },
         { "exclude", 0, option::no_max, "<prefix>", "One or more prefixes to exclude from input" },
         { "base", 0, 0, {}, "Generate base.h unconditionally" },
         { "optimize", 0, 0, {}, "Generate component projection with unified construction support" },
@@ -95,6 +97,8 @@ R"(  local               Local ^%WinDir^%\System32\WinMetadata folder
         settings.reference = args.files("reference", database::is_database);
 
         settings.component = args.exists("component");
+        settings.filter_types = !settings.component &&
+            (args.exists("include") || args.exists("filter") || args.exists("include_file"));
         settings.base = args.exists("base");
 
         for (auto&& ns : args.values("module_include"))
@@ -122,6 +126,42 @@ R"(  local               Local ^%WinDir^%\System32\WinMetadata folder
         for (auto && include : args.values("filter"))
         {
             settings.include.insert(include);
+        }
+
+        if (args.exists("include_file") && args.values("include_file").empty())
+        {
+            throw_invalid("Option 'include_file' requires a path");
+        }
+        for (auto const& filename : args.values("include_file"))
+        {
+            std::ifstream file(filename);
+            if (!file)
+            {
+                throw_invalid("Cannot read include file '", filename, "'");
+            }
+            std::string line;
+            while (getline(file, line))
+            {
+                auto const first = line.find_first_not_of(" \t\r");
+                if (first == std::string::npos)
+                {
+                    continue;
+                }
+                auto const last = line.find_last_not_of(" \t\r");
+                auto const prefix = line.substr(first, last - first + 1);
+                if (!std::all_of(prefix.begin(), prefix.end(), [](unsigned char const c)
+                    {
+                        return std::isalnum(c) || c == '_' || c == '.' || c == '`';
+                    }))
+                {
+                    throw_invalid("Invalid type prefix '", prefix, "' in include file '", filename, "'");
+                }
+                settings.include.insert(prefix);
+            }
+            if (file.bad())
+            {
+                throw_invalid("Cannot read include file '", filename, "'");
+            }
         }
 
         for (auto && exclude : args.values("exclude"))
@@ -302,6 +342,168 @@ R"(  local               Local ^%WinDir^%\System32\WinMetadata folder
         c.remove_type("Windows.Foundation.Numerics", "Vector4");
     }
 
+    static void select_projection_types(cache& c)
+    {
+        if (!settings.filter_types)
+        {
+            return;
+        }
+
+        filter const roots{ settings.include, settings.exclude };
+        std::set<TypeDef> selected;
+        std::vector<TypeDef> pending;
+        auto add_type = [&](TypeDef const& type)
+        {
+            if (type && selected.insert(type).second)
+            {
+                pending.push_back(type);
+            }
+        };
+
+        for (auto&& [ns, members] : c.namespaces())
+        {
+            auto add_roots = [&](auto const& types)
+            {
+                for (auto&& type : types)
+                {
+                    if (!settings.include.empty() && roots.includes(type))
+                    {
+                        add_type(type);
+                    }
+                }
+            };
+            add_roots(members.interfaces);
+            add_roots(members.classes);
+            add_roots(members.enums);
+            add_roots(members.structs);
+            add_roots(members.delegates);
+        }
+
+        std::function<void(coded_index<TypeDefOrRef> const&)> add_index;
+        std::function<void(TypeSig const&)> add_signature;
+        auto add_generic = [&](GenericTypeInstSig const& signature)
+        {
+            add_index(signature.GenericType());
+            for (auto&& argument : signature.GenericArgs())
+            {
+                add_signature(argument);
+            }
+        };
+        add_index = [&](coded_index<TypeDefOrRef> const& type)
+        {
+            if (type.type() != TypeDefOrRef::TypeSpec &&
+                get_type_namespace_and_name(type) == std::pair{ "System"sv, "Guid"sv })
+            {
+                return;
+            }
+            if (type.type() == TypeDefOrRef::TypeSpec)
+            {
+                add_generic(type.TypeSpec().Signature().GenericTypeInst());
+            }
+            else
+            {
+                add_type(find_required(type));
+            }
+        };
+        add_signature = [&](TypeSig const& signature)
+        {
+            call(signature.Type(),
+                [&](coded_index<TypeDefOrRef> const& type) { add_index(type); },
+                [&](GenericTypeInstSig const& type) { add_generic(type); },
+                [](auto const&) {});
+        };
+
+        std::set<std::string_view> support_namespaces;
+        for (size_t i = 0; i != pending.size(); ++i)
+        {
+            auto const type = pending[i];
+            auto const ns = type.TypeNamespace();
+            if (support_namespaces.insert(ns).second)
+            {
+                if (ns == "Windows.Foundation")
+                {
+                    // Foundation helpers share boxing, formatting, and coroutine infrastructure.
+                    for (auto const name : { "IReference`1", "IReferenceArray`1", "PropertyValue", "IStringable",
+                        "IAsyncAction", "IAsyncOperation`1", "IAsyncActionWithProgress`1", "IAsyncOperationWithProgress`2" })
+                    {
+                        add_type(c.find_required(ns, name));
+                    }
+                }
+                else if (ns == "Windows.Foundation.Collections")
+                {
+                    for (auto&& [name, dependency] : c.namespaces().at(ns).types)
+                    {
+                        add_type(dependency);
+                    }
+                }
+                else if (ns == "Windows.UI.Xaml.Interop")
+                {
+                    add_type(c.find_required(ns, "TypeName"));
+                    add_type(c.find_required(ns, "IBindableIterable"));
+                }
+                else if (ns == "Windows.UI.Xaml.Markup" || ns == "Microsoft.UI.Xaml.Markup")
+                {
+                    add_type(c.find_required(ns, "IComponentConnector"));
+                    add_type(c.find_required(ns, "IComponentConnector2"));
+                }
+            }
+            if (get_category(type) == category::class_type)
+            {
+                add_type(get_base_class(type));
+                writer w;
+                for (auto&& [name, factory] : get_factories(w, type))
+                {
+                    add_type(factory.type);
+                }
+            }
+            for (auto&& impl : type.InterfaceImpl())
+            {
+                add_index(impl.Interface());
+            }
+            for (auto&& field : type.FieldList())
+            {
+                add_signature(field.Signature().Type());
+            }
+            for (auto&& method : type.MethodList())
+            {
+                if (method.Name() == ".ctor")
+                {
+                    continue;
+                }
+                auto const signature = method.Signature();
+                if (signature.ReturnType())
+                {
+                    add_signature(signature.ReturnType().Type());
+                }
+                for (auto&& parameter : signature.Params())
+                {
+                    add_signature(parameter.Type());
+                }
+            }
+        }
+
+        for (auto&& [ns, members] : c.namespaces())
+        {
+            for (auto&& [name, type] : members.types)
+            {
+                if (!selected.count(type))
+                {
+                    c.remove_type(ns, name);
+                }
+            }
+            if (!has_projected_types(members) && settings.projection_filter.includes(members))
+            {
+                path const root = path{ settings.output_folder } / "winrt";
+                remove(root / (std::string{ ns } + ".h"));
+                for (auto const suffix : { ".0.h", ".1.h", ".2.h" })
+                {
+                    remove(root / "impl" / (std::string{ ns } + suffix));
+                }
+                remove(root / ("winrt." + std::string{ ns } + ".ixx"));
+            }
+        }
+    }
+
     // Tarjan's algorithm for finding strongly connected components in the
     // namespace dependency graph. Namespaces in an SCC have cyclic deps and
     // must be combined into a single module.
@@ -396,6 +598,7 @@ R"(  local               Local ^%WinDir^%\System32\WinMetadata folder
             remove_foundation_types(c);
             build_filters(c);
             settings.base = settings.base || (!settings.component && settings.projection_filter.empty());
+            select_projection_types(c);
             build_fastabi_cache(c);
 
             if (settings.verbose)

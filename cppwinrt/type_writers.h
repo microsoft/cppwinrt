@@ -180,6 +180,16 @@ namespace cppwinrt
         {
             auto ns = type.TypeNamespace();
 
+            if (settings.filter_types && ns == "Windows.Foundation.Numerics")
+            {
+                auto name = type.TypeName();
+                if (transform_special_numeric_type(name))
+                {
+                    // base.h defines these primitives even without Numerics namespace headers.
+                    return;
+                }
+            }
+
             if (ns != type_namespace)
             {
                 depends[ns].insert(type);

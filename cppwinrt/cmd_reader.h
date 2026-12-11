@@ -596,6 +596,10 @@ namespace cppwinrt
             }
             std::string line_buf;
             std::ifstream response_file(absolute(response_path));
+            if (!response_file)
+            {
+                throw_invalid("Cannot read response file '", response_path.string(), "'");
+            }
             while (getline(response_file, line_buf))
             {
                 std::size_t argc = 0;
@@ -607,6 +611,10 @@ namespace cppwinrt
                 {
                     extract_option(argv[i], options, last);
                 }
+            }
+            if (response_file.bad())
+            {
+                throw_invalid("Cannot read response file '", response_path.string(), "'");
             }
         }
 

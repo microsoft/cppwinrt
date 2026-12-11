@@ -3473,12 +3473,20 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         }
     }
 
-    static void write_namespace_special(writer& w, std::string_view const& namespace_name)
+    static void write_namespace_special(writer& w, std::string_view const& namespace_name, cache::namespace_members const& members)
     {
+        auto has_class = [&](std::string_view const name)
+        {
+            return std::any_of(members.classes.begin(), members.classes.end(),
+                [&](auto const& type) { return type.TypeName() == name; });
+        };
         if (namespace_name == "Windows.Foundation")
         {
             w.write(strings::base_reference_produce);
-            w.write(strings::base_deferral);
+            if (has_class("Deferral"))
+            {
+                w.write(strings::base_deferral);
+            }
             w.write(strings::base_coroutine_foundation);
             w.write(strings::base_stringable_to_hstring);
             w.write(strings::base_stringable_format);
@@ -3496,11 +3504,11 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
             w.write(strings::base_collections_vector);
             w.write(strings::base_collections_map);
         }
-        else if (namespace_name == "Windows.System")
+        else if (namespace_name == "Windows.System" && has_class("DispatcherQueue"))
         {
             w.write(strings::base_coroutine_system);
         }
-        else if (namespace_name == "Windows.UI.Core")
+        else if (namespace_name == "Windows.UI.Core" && has_class("CoreDispatcher"))
         {
             w.write(strings::base_coroutine_ui_core);
         }

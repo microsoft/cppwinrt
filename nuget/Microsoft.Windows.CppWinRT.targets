@@ -45,6 +45,7 @@ Copyright (C) Microsoft Corporation. All rights reserved.
         <CppWinRTPlatformProjectionResponseFile Condition="'$(CppWinRTPlatformProjectionResponseFile)'==''">$(IntDir)$(MSBuildProjectFile).cppwinrt_plat.rsp</CppWinRTPlatformProjectionResponseFile>
         <CppWinRTReferenceProjectionResponseFile Condition="'$(CppWinRTReferenceProjectionResponseFile)'==''">$(IntDir)$(MSBuildProjectFile).cppwinrt_ref.rsp</CppWinRTReferenceProjectionResponseFile>
         <CppWinRTComponentProjectionResponseFile Condition="'$(CppWinRTComponentProjectionResponseFile)'==''">$(IntDir)$(MSBuildProjectFile).cppwinrt_comp.rsp</CppWinRTComponentProjectionResponseFile>
+        <CppWinRTTypesFile Condition="'$(CppWinRTTypesFile)' == ''">$(MSBuildProjectDirectory)\cppwinrt_types.txt</CppWinRTTypesFile>
 
         <!-- For CX projects, CppWinRT will never output a winmd-->
         <!-- NOTE: We don't set a default here as the default requires evaluation of project references
@@ -598,6 +599,21 @@ $(XamlMetaDataProviderPch)
         </ItemGroup>
     </Target>
 
+    <Target Name="CppWinRTResolveTypes">
+        <PropertyGroup>
+            <_CppWinRTTypesFile Condition="Exists('$(CppWinRTTypesFile)')">$(CppWinRTTypesFile)</_CppWinRTTypesFile>
+            <_CppWinRTTypesParameters Condition="'$(_CppWinRTTypesFile)' != ''">-include_file "$(_CppWinRTTypesFile)"</_CppWinRTTypesParameters>
+        </PropertyGroup>
+        <WriteLinesToFile
+            File="$(IntDir)$(MSBuildProjectFile).cppwinrt_types.cache"
+            Lines="$(_CppWinRTTypesFile)"
+            Overwrite="true"
+            WriteOnlyWhenDifferent="$(CppWinRTWriteOnlyWhenDifferent)" />
+        <ItemGroup>
+            <FileWrites Include="$(IntDir)$(MSBuildProjectFile).cppwinrt_types.cache" />
+        </ItemGroup>
+    </Target>
+
     <!--
     ============================================================
     Generate a file used to track C++/WinRT platform WinMD input dependencies between incremental build
@@ -611,6 +627,7 @@ $(XamlMetaDataProviderPch)
         <ItemGroup>
             <CustomAdditionalPlatformWinMDInputs Include="$(IntDir)$(MSBuildProjectFile).cppwinrt_plat.cache" />
             <CppWinRTPlatformProjectionCache Include="@(CppWinRTPlatformWinMDInputs)" />
+            <CppWinRTPlatformProjectionCache Include="@(CppWinRTDirectWinMDReferences);@(CppWinRTDynamicProjectWinMDReferences)" Condition="'$(_CppWinRTTypesFile)' != ''" />
             <!-- No need to include properties here as those should be caught by having $(MSBuildAllProjects) as input to the target-->
         </ItemGroup>
 
@@ -643,8 +660,8 @@ $(XamlMetaDataProviderPch)
     <!-- Note that Condition is evaluated before DependsOnTargets are run -->
     <Target Name="CppWinRTMakePlatformProjection"
             Condition="'$(CppWinRTEnablePlatformProjection)' == 'true' AND '$(CppWinRTOverrideSDKReferences)' != 'true'"
-            DependsOnTargets="CppWinRTResolveReferences;GetCppWinRTPlatformWinMDInputs;_CppWinRTMakePlatformProjectionDependencyCache;$(CppWinRTMakePlatformProjectionDependsOn)"
-            Inputs="$(MSBuildAllProjects);@(CppWinRTPlatformWinMDInputs);@(CustomAdditionalPlatformWinMDInputs)"
+            DependsOnTargets="CppWinRTResolveReferences;GetCppWinRTPlatformWinMDInputs;CppWinRTResolveTypes;_CppWinRTMakePlatformProjectionDependencyCache;$(CppWinRTMakePlatformProjectionDependsOn)"
+            Inputs="$(MSBuildAllProjects);@(CppWinRTPlatformWinMDInputs);@(CppWinRTDirectWinMDReferences);@(CppWinRTDynamicProjectWinMDReferences);$(_CppWinRTTypesFile);$(IntDir)$(MSBuildProjectFile).cppwinrt_types.cache;@(CustomAdditionalPlatformWinMDInputs)"
             Outputs="$(CppWinRTPlatformProjectionResponseFile)">
         <PropertyGroup>
             <CppWinRTCommand>$(CppWinRTPath)cppwinrt %40"$(CppWinRTPlatformProjectionResponseFile)"</CppWinRTCommand>
@@ -659,6 +676,7 @@ $(XamlMetaDataProviderPch)
                  Module consumers: don't pass -modules to platform projection (just generate headers + module.h). -->
             <_CppwinrtParameters Condition="'$(_CppWinRTConsumesPlatformModules)'!='true'">$(_CppwinrtParameters) $(CppWinRTCommandModules) $(CppWinRTCommandModuleFilter)</_CppwinrtParameters>
             <_CppwinrtParameters>$(_CppwinrtParameters) @(_CppwinrtInputs->'-in &quot;%(WinMDPath)&quot;', '&#x0d;&#x0a;')</_CppwinrtParameters>
+            <_CppwinrtParameters Condition="'$(_CppWinRTTypesFile)' != ''">$(_CppwinrtParameters) @(CppWinRTDirectWinMDReferences->'-ref &quot;%(WinMDPath)&quot;', '&#x0d;&#x0a;') @(CppWinRTDynamicProjectWinMDReferences->'-ref &quot;%(WinMDPath)&quot;', '&#x0d;&#x0a;') $(_CppWinRTTypesParameters) -base</_CppwinrtParameters>
             <_CppwinrtParameters>$(_CppwinrtParameters) -out &quot;$(GeneratedFilesDir).&quot;</_CppwinrtParameters>
         </PropertyGroup>
 
@@ -722,8 +740,8 @@ $(XamlMetaDataProviderPch)
     <!-- Note that Condition is evaluated before DependsOnTargets are run -->
     <Target Name="CppWinRTMakeReferenceProjection"
             Condition="'@(CppWinRTDirectWinMDReferences)@(CppWinRTDynamicProjectWinMDReferences)' != '' AND '$(CppWinRTEnableReferenceProjection)' == 'true'"
-            DependsOnTargets="CppWinRTResolveReferences;_CppWinRTMakeReferenceProjectionDependencyCache;$(CppWinRTMakeReferenceProjectionDependsOn)"
-            Inputs="$(MSBuildAllProjects);@(CppWinRTDirectWinMDReferences);@(CppWinRTDynamicProjectWinMDReferences);@(CppWinRTPlatformWinMDReferences);@(CustomAdditionalReferenceWinMDInputs)"
+            DependsOnTargets="CppWinRTResolveReferences;CppWinRTResolveTypes;_CppWinRTMakeReferenceProjectionDependencyCache;$(CppWinRTMakeReferenceProjectionDependsOn)"
+            Inputs="$(MSBuildAllProjects);@(CppWinRTDirectWinMDReferences);@(CppWinRTDynamicProjectWinMDReferences);@(CppWinRTPlatformWinMDReferences);$(_CppWinRTTypesFile);$(IntDir)$(MSBuildProjectFile).cppwinrt_types.cache;@(CustomAdditionalReferenceWinMDInputs)"
             Outputs="$(CppWinRTReferenceProjectionResponseFile)">
         <PropertyGroup>
             <CppWinRTCommand>$(CppWinRTPath)cppwinrt %40"$(CppWinRTReferenceProjectionResponseFile)"</CppWinRTCommand>
@@ -739,6 +757,7 @@ $(XamlMetaDataProviderPch)
             <_CppwinrtParameters>$(CppWinRTCommandVerbosity) $(CppWinRTParameters) $(CppWinRTCommandModules) $(CppWinRTCommandModuleFilter)</_CppwinrtParameters>
             <_CppwinrtParameters>$(_CppwinrtParameters) @(_CppwinrtRefInputs->'-in &quot;%(WinMDPath)&quot;', '&#x0d;&#x0a;')</_CppwinrtParameters>
             <_CppwinrtParameters>$(_CppwinrtParameters) @(_CppwinrtRefRefs->'-ref &quot;%(WinMDPath)&quot;', '&#x0d;&#x0a;')</_CppwinrtParameters>
+            <_CppwinrtParameters>$(_CppwinrtParameters) $(_CppWinRTTypesParameters)</_CppwinrtParameters>
             <_CppwinrtParameters>$(_CppwinrtParameters) -out &quot;$(GeneratedFilesDir).&quot;</_CppwinrtParameters>
         </PropertyGroup>
 
