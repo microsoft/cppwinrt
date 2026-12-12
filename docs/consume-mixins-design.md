@@ -477,7 +477,7 @@ subobject along its unique path, as it converts to any base, wherever that subob
 
 | where | check | instances |
 |-|-|-|
-| `impl/<ns>.2.h`, generated, one per runtime class | `static_assert(std::is_standard_layout_v<C> && sizeof(C) == sizeof(void*))` | 4,248 in the Windows projection |
+| `impl/<ns>.2.h`, generated, one per runtime class | `static_assert(std::is_standard_layout_v<C> && sizeof(C) == sizeof(void*))` | 4,255 in the Windows projection |
 | `base_implements.h`, constructor of `root_implements_composing_outer<true, Mixins>` | `std::is_empty_v<Mixins> && sizeof(Mixins) == 1`; the outer is standard-layout; the outer is the size of `IInspectable` | one per composable class that an implementation type derives from |
 | `test/test/generic_types.cpp` | the class check, for 13 generic interface instantiations | test only |
 
@@ -495,12 +495,13 @@ namespace winrt::Windows::UI::Xaml
 Interfaces aren't checked one by one. An interface derives only from `IInspectable`, its own `direct_X`, and a
 `require_R` for each interface it requires, so a mixin can't appear twice; and a systematic error in the interface
 writer (such as a missing `WINRT_IMPL_EMPTY_BASES`) makes every class built on those interfaces fail its check. All
-8,065 non-generic interfaces of the Windows projection pass the same check.
+8,079 non-generic interfaces of the Windows projection pass the same check.
 
-**Cost** (Blank App PCH, MSVC Debug, median of 3, variants alternated run by run): checking every class adds 5.2 MB
-(+0.65%), and the time differences are within noise. Checking every interface as well would add 16.9 MB (+2.1%) and
-0.99 s (+5%). The compiler intrinsic `__is_standard_layout(C)` instead of the trait halves the size cost (2.5 MB for
-classes, 7.1 MB for all types), which wasn't worth giving up the standard trait.
+**Cost** (Blank App PCH, MSVC Debug, median of 5, variants alternated run by run): the class checks, 1,825 of which are
+in the Blank App PCH, add 2.6 MB (+0.34%) and 2-3 MB of peak memory, and the time differences are within noise (under
+0.2 s in C++17 and C++20). Checking every interface as well would add 13.1 MB (+1.7%) and 0.4 s (+2.3%) in C++17. The
+compiler intrinsic `__is_standard_layout(C)` instead of the trait would reduce the size cost to 0.3 MB for the classes
+and 5.0 MB for all types, which isn't worth giving up the standard trait.
 
 **Verified to fire.** Each case patched one header of the generated projection, then compiled
 `struct MyButton : ButtonT<MyButton> {}` and `make<MyButton>()` with MSVC and clang-cl:
