@@ -1909,10 +1909,11 @@ namespace cppwinrt
             return;
         }
 
-        auto format = R"(    inline base_%::operator %() const noexcept { return { impl::try_as_abi<%>(*(void* const*)this, guid_of<%>()), take_ownership_from_abi }; }
+        // A C holds its default interface, so converting to C queries for that interface
+        auto format = R"(    inline base_%::operator %() const noexcept { return { impl::try_as_abi<%>(*(void* const*)this, impl::guid_v<%>), take_ownership_from_abi }; }
 )";
 
-        w.write(format, get_impl_name(type.TypeNamespace(), type.TypeName()), type, type, type);
+        w.write(format, get_impl_name(type.TypeNamespace(), type.TypeName()), type, type, get_default_interface(type));
     }
 
     static void write_produce_params(writer& w, method_signature const& signature)

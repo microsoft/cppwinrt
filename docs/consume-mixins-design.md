@@ -364,10 +364,11 @@ struct base_Windows_UI_Xaml_DependencyObject
 // impl/Windows.UI.Xaml.2.h, after the classes are complete
 inline base_Windows_UI_Xaml_DependencyObject::operator DependencyObject() const noexcept
 {
-    return { impl::try_as_abi<DependencyObject>(*(void* const*)this, guid_of<DependencyObject>()), take_ownership_from_abi };
+    return { impl::try_as_abi<DependencyObject>(*(void* const*)this, impl::guid_v<IDependencyObject>), take_ownership_from_abi };
 }
 ```
 
+A `DependencyObject` holds its default interface, `IDependencyObject`, so the conversion queries for that interface.
 `base_C` doesn't have the base class's methods. As before, a class lists the interfaces of its base classes among its
 own required interfaces.
 
@@ -1666,8 +1667,6 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
   definitions), whereas master's consume members were only instantiated when called. Making them member templates again
   was measured in the synthetic benchmark (C6 vs C6n): no faster, a 17% larger PCH, and slower calling code. It would
   also be source-breaking for code that takes `&IFoo::Method`.
-- **Small items.** `base_C::operator C()` uses `guid_of<C>()`, one function template instantiation per class that can be
-  derived from; it could use the default interface's `impl::guid_v<I>` directly (well under 1%).
 - **Nested aggregates.** `composable_C` could derive from its base class's aggregate instead of listing every mixin, as
   long as no mixin appears twice.
 - **Cheaper `as` and `try_as`.** `IUnknown`'s `as`, `try_as`, and `try_as_with_reason` instantiate several templates
