@@ -83,11 +83,11 @@
 
 #if defined(__IUnknown_INTERFACE_DEFINED__) || defined(WINRT_ENABLE_LEGACY_COM)
 #define WINRT_IMPL_IUNKNOWN_DEFINED
-#else
+#endif
+
 // Forward declare so we can talk about it.
 struct IUnknown;
 typedef struct _GUID GUID;
-#endif
 
 #if defined(__cpp_consteval)
 #define WINRT_IMPL_CONSTEVAL consteval
