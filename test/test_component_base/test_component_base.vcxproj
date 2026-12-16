@@ -455,11 +455,13 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="VelocityBase.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="HierarchyA.h" />
     <ClInclude Include="HierarchyB.h" />
     <ClInclude Include="pch.h" />
+    <ClInclude Include="VelocityBase.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="exports.def" />
