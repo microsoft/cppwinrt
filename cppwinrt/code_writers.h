@@ -3452,6 +3452,25 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         }
     }
 
+    static bool has_class_layout_check(TypeDef const& type)
+    {
+        return static_cast<bool>(get_default_interface(type));
+    }
+
+    // A projected class is only its interface pointer, IUnknown::m_ptr, which is read at the address of the object, as in
+    // the arguments passed as *(void**)(&value). A standard-layout class has its first member, and all of its base class
+    // subobjects, at its own address (as long as MSVC applies WINRT_IMPL_EMPTY_BASES, which the size check confirms), so a
+    // layout that breaks this, such as a base class inherited twice, is a build error rather than a call through the wrong
+    // pointer.
+    static void write_class_layout_check(writer& w, TypeDef const& type)
+    {
+        if (has_class_layout_check(type))
+        {
+            auto type_name = type.TypeName();
+            w.write("    static_assert(std::is_standard_layout_v<%> && sizeof(%) == sizeof(void*));\n", type_name, type_name);
+        }
+    }
+
     static void write_std_hash(writer& w, TypeDef const& type)
     {
         auto generics = type.GenericParam();
