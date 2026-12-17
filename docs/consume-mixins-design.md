@@ -50,18 +50,20 @@ implementation type checks the layout the mixins rely on at compile time (see
 
 ## Roadmap
 
-The change lands in master in five stages, each a pull request that builds and passes CI on its own:
+The change lands in master in five stages, each one or more pull requests that build and pass CI on their own:
 
 1. **Tests and layout checks.** Tests for behavior that the later stages must preserve (see
    [Test suites](#test-suites)), and the generated layout checks of runtime classes (see
    [Layout guarantees](#layout-guarantees-and-their-checks)).
-2. **Generics and iterators.** Each iterable type declares its own `begin()` and `end()`, the iterator operators belong
-   to the iterator interfaces, and using-declarations are ordered by namespace (see
-   [Generic interfaces](#generic-interfaces) and [Iteration](#iteration-begin-and-end)).
+2. **Iteration.** Each type that is iterable or requires an iterable declares its own `begin()` and `end()` (see
+   [Iteration](#iteration-begin-and-end)).
 3. **QueryInterface and result-check helpers** without per-type template machinery (see
    [QueryInterface helpers](#queryinterface-helpers-and-error-reporting)).
-4. **Projected types.** Interfaces call their own ABI through non-template `direct_X` mixins, required interfaces go
-   through shared `require_X` mixins, and runtime classes use `require_X` and `base_C`.
+4. **Projected types.** Interfaces call their own ABI through non-template `direct_X` mixins, which also get the
+   [members that cppwinrt adds](#async-get-wait_for-and-other-members-cppwinrt-adds), including the iterator operators;
+   required interfaces go through shared `require_X` mixins, with using-declarations ordered by namespace (see
+   [Name collisions stay ambiguous](#name-collisions-stay-ambiguous)); and runtime classes use `require_X` and
+   `base_C`.
 5. **Composable implementation types and components** use the mixins (see
    [Composable implementation types](#composable-implementation-types)), and the CRTP consume templates are removed.
 
