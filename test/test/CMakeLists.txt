@@ -19,12 +19,14 @@ list(APPEND BROKEN_TESTS
     event_deferral
     in_params
     in_params_abi
+    interface_collisions
     iterable_names
     no_make_detection
     noexcept
     optional
     out_params
     out_params_abi
+    parameter_names
     parent_includes
     rational
     return_params

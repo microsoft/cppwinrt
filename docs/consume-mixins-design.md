@@ -258,13 +258,14 @@ inline auto direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCa
     DependencyProperty const& dp, DependencyPropertyChangedCallback const& callback) const
 {
     std::int64_t result{};
-    check_abi((*(abi_t<IDependencyObject2>**)this)->RegisterPropertyChangedCallback(*(void**)(&dp), *(void**)(&callback), &result));
+    impl::check_abi((*(abi_t<IDependencyObject2>**)this)->RegisterPropertyChangedCallback(*(void**)(&dp), *(void**)(&callback), &result));
     return result;
 }
 ```
 
 `*(abi_t<X>**)this` reads the object's `m_ptr` (see [How a mixin finds the object](#how-a-mixin-finds-the-object)), and
 `check_abi` throws if the call failed (see [QueryInterface helpers and error reporting](#queryinterface-helpers-and-error-reporting)).
+The call is qualified, because a parameter from metadata can be named `check_abi`.
 Statics and constructors are unchanged: `Grid::GetRow` still calls
 `impl::call_factory<Grid, IGridStatics>([&](IGridStatics const& f) { return f.GetRow(element); })`, where `f.GetRow` is
 now `direct_..._IGridStatics::GetRow`.
@@ -686,24 +687,24 @@ the interface itself. `require_X` queries once and calls `direct_X`'s overloads 
 
 ```cpp
 // impl/Windows.UI.Xaml.0.h, in direct_Windows_UI_Xaml_IUIElement and in require_Windows_UI_Xaml_IUIElement
-template <typename R = PointerPressed_revoker> [[nodiscard]] auto PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const;
+template <typename = PointerPressed_revoker> [[nodiscard]] auto PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const;
 
 // Windows.UI.Xaml.h
 inline auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(Input::PointerEventHandler const& handler) const
 {
     winrt::event_token token{};
-    check_abi((*(abi_t<IUIElement>**)this)->add_PointerPressed(*(void**)(&handler), put_abi(token)));
+    impl::check_abi((*(abi_t<IUIElement>**)this)->add_PointerPressed(*(void**)(&handler), put_abi(token)));
     return token;
 }
-template <typename R> auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
+template <typename D> auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
 {
-    return R{ static_cast<IUIElement const&>(*this), PointerPressed(handler) };
+    return D{ static_cast<IUIElement const&>(*this), PointerPressed(handler) };
 }
 inline auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(winrt::event_token const& token) const noexcept
 {
     (*(abi_t<IUIElement>**)this)->remove_PointerPressed(impl::bind_in(token));
 }
-template <typename R> auto require_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
+template <typename> auto require_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
 {
     return winrt_impl_as().direct_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke, handler);
 }
@@ -712,8 +713,13 @@ template <typename R> auto require_Windows_UI_Xaml_IUIElement::PointerPressed(au
 The `auto_revoke` overloads are member templates in both mixins, so the revoker class
 `impl::event_revoker<X, &remove_E>`, one specialization per event, is only instantiated for the events that a program
 revokes automatically, as with master. `require_X`'s doesn't use its template parameter; making both sides templates
-keeps collisions between them ambiguous. Registering with `auto_revoke` through a required interface now queries once
-instead of twice; this is the only behavior change.
+keeps collisions between them ambiguous. Until the consume templates are removed (see [Roadmap](#roadmap)), their
+`auto_revoke` overloads are member templates too, so that their collisions with the mixins' stay ambiguous as well. The
+template parameter is unnamed, except in the definition of `direct_X`'s overload, which constructs the revoker as the
+template parameter, so that its class is only instantiated with the overload. That one is named `D`, which no parameter
+from metadata can have while every method is also declared in a consume template `consume_X<D>`, so that the overloads
+add no name that a parameter could collide with (see #1668). Registering with `auto_revoke` through a required interface
+now queries once instead of twice; this is the only behavior change.
 
 ### Generic interfaces
 
@@ -1669,10 +1675,10 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
 ## Compatibility
 
 - **Public surface.** Projected interfaces and classes have the same members, conversions, and constructors. Member
-  function pointers to projected methods still work (the methods are not templates). `begin()` and `end()` of runtime
-  classes and non-generic interfaces are member templates, so taking their address needs an empty template argument
-  list, as in `&JsonArray::begin<>`. The implementation type of a composable iterable class named `begin` or `end`
-  doesn't get the member of that name.
+  function pointers to projected methods still work (the methods are not templates, except the `auto_revoke`
+  overloads). `begin()` and `end()` of runtime classes and non-generic interfaces are member templates, so taking their
+  address needs an empty template argument list, as in `&JsonArray::begin<>`. The implementation type of a composable
+  iterable class named `begin` or `end` doesn't get the member of that name.
 - **ABI and layout.** Unchanged: projected objects are one pointer; implementation types keep their size.
 - **Internals.** `impl::consume`, `impl::consume_t`, `impl::require`, `impl::require_one`, `impl::base`,
   `impl::base_one`, `impl::consume_general`, `impl::consume_noexcept`, and `impl::consume_noexcept_remove_overload` are
