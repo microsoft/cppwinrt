@@ -1034,7 +1034,13 @@ namespace cppwinrt
         }
     }
 
-    static void write_consume_declaration_impl(writer& w, MethodDef const& method, bool direct)
+    // An event's auto_revoke overload is a member template, so the revoker class is only instantiated for the events that a
+    // program revokes automatically, and so that the same event of two interfaces that a type brings together stays
+    // ambiguous, like their other members: overload resolution would prefer an ordinary member to an otherwise equal member
+    // template. Its parameter has the winrt_impl_ prefix, like the generator's other names in the scope of a method's
+    // parameters, so that no parameter name from metadata collides with it. Only the members of a fast ABI class that call
+    // the methods of its base classes declare it as an ordinary member, as they define it.
+    static void write_consume_declaration_impl(writer& w, MethodDef const& method, bool revoke_template)
     {
         method_signature signature{ method };
         auto async_types_guard = w.push_async_types(signature.is_async());
@@ -1049,42 +1055,34 @@ namespace cppwinrt
 
         if (is_add_overload(method))
         {
-            w.write("        using %_revoker = impl::event_revoker<%, &impl::abi_t<%>::remove_%>;\n",
+            auto const template_head = revoke_template ? w.write_temp("template <typename winrt_impl_revoker = %_revoker> ", method_name) : std::string{};
+
+            auto format = R"(        using %_revoker = impl::event_revoker<%, &impl::abi_t<%>::remove_%>;
+        %[[nodiscard]] auto %(auto_revoke_t, %) const;
+)";
+
+            w.write(format,
                 method_name,
                 type,
                 type,
-                method_name);
-
-            if (direct)
-            {
-                // A member template, so the revoker class is only instantiated for the events that a program revokes
-                // automatically. Its parameter has the winrt_impl_ prefix, like the generator's other names in the scope of
-                // a method's parameters, so that no parameter name from metadata collides with it.
-                w.write("        template <typename winrt_impl_revoker = %_revoker> [[nodiscard]] auto %(auto_revoke_t, %) const;\n",
-                    method_name,
-                    method_name,
-                    bind<write_consume_params>(signature));
-            }
-            else
-            {
-                w.write("        [[nodiscard]] auto %(auto_revoke_t, %) const;\n",
-                    method_name,
-                    bind<write_consume_params>(signature));
-            }
+                method_name,
+                template_head,
+                method_name,
+                bind<write_consume_params>(signature));
         }
     }
 
     static void write_consume_declaration(writer& w, MethodDef const& method)
     {
-        write_consume_declaration_impl(w, method, false);
-    }
-
-    static void write_direct_declaration(writer& w, MethodDef const& method)
-    {
         write_consume_declaration_impl(w, method, true);
     }
 
-    static void write_fast_consume_declarations_impl(writer& w, TypeDef const& default_interface, bool direct)
+    static void write_fast_class_base_declaration(writer& w, MethodDef const& method)
+    {
+        write_consume_declaration_impl(w, method, false);
+    }
+
+    static void write_fast_consume_declarations(writer& w, TypeDef const& default_interface)
     {
         auto pair = settings.fastabi_cache.find(default_interface);
 
@@ -1105,25 +1103,8 @@ namespace cppwinrt
                 break;
             }
 
-            if (direct)
-            {
-                w.write_each<write_direct_declaration>(info.type.MethodList());
-            }
-            else
-            {
-                w.write_each<write_consume_declaration>(info.type.MethodList());
-            }
+            w.write_each<write_consume_declaration>(info.type.MethodList());
         }
-    }
-
-    static void write_fast_consume_declarations(writer& w, TypeDef const& default_interface)
-    {
-        write_fast_consume_declarations_impl(w, default_interface, false);
-    }
-
-    static void write_fast_direct_declarations(writer& w, TypeDef const& default_interface)
-    {
-        write_fast_consume_declarations_impl(w, default_interface, true);
     }
 
     static void write_consume_return_type(writer& w, method_signature const& signature, bool delegate_types)
@@ -1261,9 +1242,9 @@ namespace cppwinrt
 
         if (is_add_overload(method))
         {
-            format = R"(    template <typename D%> auto consume_%<D%>::%(auto_revoke_t, %) const
+            format = R"(    template <typename D%> template <typename winrt_impl_revoker> auto consume_%<D%>::%(auto_revoke_t, %) const
     {
-        return impl::make_event_revoker<D, %_revoker>(this, %(%));
+        return impl::make_event_revoker<D, winrt_impl_revoker>(this, %(%));
     }
 )";
 
@@ -1273,7 +1254,6 @@ namespace cppwinrt
                 bind<write_comma_generic_types>(generics),
                 method_name,
                 bind<write_consume_params>(signature),
-                method_name,
                 method_name,
                 bind<write_consume_args>(signature));
         }
@@ -1854,8 +1834,8 @@ namespace cppwinrt
                 type,
                 impl_name,
                 impl_name,
-                bind_each<write_direct_declaration>(type.MethodList()),
-                bind<write_fast_direct_declarations>(type),
+                bind_each<write_consume_declaration>(type.MethodList()),
+                bind<write_fast_consume_declarations>(type),
                 bind<write_direct_extensions>(type));
         }
         else
@@ -1887,8 +1867,8 @@ namespace cppwinrt
                 bind_list(", ", generics),
                 bind<write_generic_typenames>(generics),
                 impl_name,
-                bind_each<write_direct_declaration>(type.MethodList()),
-                bind<write_fast_direct_declarations>(type),
+                bind_each<write_consume_declaration>(type.MethodList()),
+                bind<write_fast_consume_declarations>(type),
                 bind<write_direct_extensions>(type));
         }
     }
@@ -3415,7 +3395,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
                     break;
                 }
 
-                w.write_each<write_consume_declaration>(info.type.MethodList());
+                w.write_each<write_fast_class_base_declaration>(info.type.MethodList());
             }
         }
     }

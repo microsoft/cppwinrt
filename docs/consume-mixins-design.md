@@ -713,10 +713,11 @@ template <typename winrt_impl_revoker> auto require_Windows_UI_Xaml_IUIElement::
 The `auto_revoke` overloads are member templates in both mixins, so the revoker class
 `impl::event_revoker<X, &remove_E>`, one specialization per event, is only instantiated for the events that a program
 revokes automatically, as with master. `require_X`'s doesn't use its template parameter; making both sides templates
-keeps collisions between them ambiguous. The parameter's name has the `winrt_impl_` prefix of the generator's other
-names in the scope of a method's parameters, such as `winrt_impl_result`, so that the name of the handler's parameter
-from metadata can't collide with it. Registering with `auto_revoke` through a required interface now queries once
-instead of twice; this is the only behavior change.
+keeps collisions between them ambiguous. Until the consume templates are removed (see [Roadmap](#roadmap)), their
+`auto_revoke` overloads are member templates too, so that their collisions with the mixins' stay ambiguous as well. The
+parameter's name has the `winrt_impl_` prefix of the generator's other names in the scope of a method's parameters, such
+as `winrt_impl_result`, so that the name of the handler's parameter from metadata can't collide with it. Registering
+with `auto_revoke` through a required interface now queries once instead of twice; this is the only behavior change.
 
 ### Generic interfaces
 

@@ -359,6 +359,20 @@ namespace test_component
         }
     }
 
+    // An interface with an event of the same name and handler type as an event of an interface it requires
+    namespace Collisions
+    {
+        interface IEvents
+        {
+            event Windows.Foundation.EventHandler<Int32> Changed;
+        }
+
+        interface IMoreEvents requires IEvents
+        {
+            event Windows.Foundation.EventHandler<Int32> Changed;
+        }
+    }
+
     [exclusiveto(test_component.OverloadClass)]
     [version(1), uuid(EF902013-00F3-4549-9032-49E86D536C07)]
     interface IOverloadClass : IInspectable
