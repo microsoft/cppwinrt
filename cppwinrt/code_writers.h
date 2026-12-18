@@ -2736,13 +2736,19 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         auto type_name = type.TypeName();
         auto interfaces_plus_self = get_interfaces(w, type);
         interfaces_plus_self.emplace_back(type_name, interface_info{ type });
-        std::map<std::string_view, std::set<std::string>> method_usage;
+
+        // When interfaces declare members with the same name and parameters, MSVC (14.52 and later) rejects a type whose
+        // using-declaration of one with a deduced return type follows that of one whose return type isn't deduced yet
+        // (C3779, https://developercommunity.visualstudio.com/t/MSVC-C3779-on-same-signature-base-using-/11194107).
+        // Return types are deduced from definitions, and this namespace's definitions follow its interfaces, so members
+        // from its own interfaces are listed last.
+        std::map<std::string_view, std::set<std::pair<bool, std::string>>> method_usage;
 
         for (auto&& [interface_name, info] : interfaces_plus_self)
         {
             for (auto&& method : info.type.MethodList())
             {
-                method_usage[get_name(method)].insert(interface_name);
+                method_usage[get_name(method)].insert({ info.type.TypeNamespace() == w.type_namespace, interface_name });
             }
         }
 
@@ -2758,7 +2764,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
                 continue;
             }
 
-            for (auto&& interface_name : interfaces)
+            for (auto&& [own_namespace, interface_name] : interfaces)
             {
                 if (interface_name == type_name)
                 {
