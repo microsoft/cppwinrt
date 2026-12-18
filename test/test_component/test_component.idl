@@ -347,21 +347,31 @@ namespace test_component
     }
 
     // Parameters with names that the generated code must not use for its own names in their scope. The events are declared
-    // with their accessors, since that's the only way to name a handler's parameter.
+    // with their accessors, since that's the only way to name a handler's parameter. IRequiresParameterNames reaches the
+    // members of IParameterNames through the mixin of a required interface.
     namespace ParameterNames
     {
         [version(1), uuid(4623A29D-2C85-4AB6-86E8-D79D9AE9060B)]
         interface IParameterNames : IInspectable
         {
             HRESULT Method([in] INT32 check_abi);
+            HRESULT Forward([in] INT32 winrt_impl_as);
             [eventadd] HRESULT Changed([in] Windows.Foundation.EventHandler<INT32>* R, [out, retval] EventRegistrationToken* token);
             [eventremove] HRESULT Changed([in] EventRegistrationToken token);
             [eventadd] HRESULT Updated([in] Windows.Foundation.EventHandler<INT32>* winrt_impl_revoker, [out, retval] EventRegistrationToken* token);
             [eventremove] HRESULT Updated([in] EventRegistrationToken token);
+            [eventadd] HRESULT Revoked([in] Windows.Foundation.EventHandler<INT32>* auto_revoke, [out, retval] EventRegistrationToken* token);
+            [eventremove] HRESULT Revoked([in] EventRegistrationToken token);
+        }
+
+        [version(1), uuid(F182AFED-EB2A-47FA-B4CE-ACEF14DAE642)]
+        interface IRequiresParameterNames requires IParameterNames
+        {
         }
     }
 
-    // An interface with an event of the same name and handler type as an event of an interface it requires
+    // Interfaces with members of the same name and parameters as members of an interface they require: IMoreEvents has an
+    // event like that of IEvents, and IClose a method like that of IClosable, from another namespace
     namespace Collisions
     {
         interface IEvents
@@ -372,6 +382,11 @@ namespace test_component
         interface IMoreEvents requires IEvents
         {
             event Windows.Foundation.EventHandler<Int32> Changed;
+        }
+
+        interface IClose requires Windows.Foundation.IClosable
+        {
+            void Close();
         }
     }
 

@@ -336,7 +336,7 @@ inline IDependencyObject2 require_Windows_UI_Xaml_IDependencyObject2::winrt_impl
 inline auto require_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback(
     DependencyProperty const& dp, DependencyPropertyChangedCallback const& callback) const
 {
-    return winrt_impl_as().direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback(dp, callback);
+    return this->winrt_impl_as().direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback(dp, callback);
 }
 ```
 
@@ -345,12 +345,12 @@ The conversion uses `try_as_abi`, which returns null if the object doesn't imple
 in each of its forwarders (see [Forwarders: shared query vs inline query](#forwarders-shared-query-vs-inline-query)).
 A class derives from many mixins, each with its own `winrt_impl_as()`, but a forwarder's call finds its own mixin's,
 because name lookup starts in the class that the forwarder is a member of. The `winrt_impl_` prefix, used for the
-generator's other internal names, keeps it from colliding with a projected method. A forwarder of a non-generic `X`
-names `direct_X`'s method explicitly (`.direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback`), so
-that the call always reaches `X`'s own method through `X`'s pointer. Otherwise, if an interface that `X` requires had a
-method with the same name and parameters, `X`'s using-declarations (see
-[Name collisions stay ambiguous](#name-collisions-stay-ambiguous)) would make the call ambiguous. However many types
-require `X`, a TU compiles `require_X` once.
+generator's other internal names, keeps it from colliding with a projected method, and calling it through `this->`
+keeps a parameter of the forwarder from hiding it. A forwarder of a non-generic `X` names `direct_X`'s method explicitly
+(`.direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback`), so that the call always reaches `X`'s
+own method through `X`'s pointer. Otherwise, if an interface that `X` requires had a method with the same name and
+parameters, `X`'s using-declarations (see [Name collisions stay ambiguous](#name-collisions-stay-ambiguous)) would make
+the call ambiguous. However many types require `X`, a TU compiles `require_X` once.
 
 ### Base classes: `base_one<D, B>` becomes `base_C`
 
@@ -706,7 +706,7 @@ inline auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(winrt::event_token
 }
 template <typename> auto require_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
 {
-    return winrt_impl_as().direct_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke, handler);
+    return this->winrt_impl_as().direct_Windows_UI_Xaml_IUIElement::PointerPressed(winrt::auto_revoke, handler);
 }
 ```
 
@@ -717,9 +717,10 @@ keeps collisions between them ambiguous. Until the consume templates are removed
 `auto_revoke` overloads are member templates too, so that their collisions with the mixins' stay ambiguous as well. The
 template parameter is unnamed, except in the definition of `direct_X`'s overload, which constructs the revoker as the
 template parameter, so that its class is only instantiated with the overload. That one is named `D`, which no parameter
-from metadata can have while every method is also declared in a consume template `consume_X<D>`, so that the overloads
-add no name that a parameter could collide with (see #1668). Registering with `auto_revoke` through a required interface
-now queries once instead of twice; this is the only behavior change.
+from metadata can have while every method is also declared in a consume template `consume_X<D>`. `require_X`'s
+forwarders call `this->winrt_impl_as()` and pass `winrt::auto_revoke`, which a parameter's name can't hide either, so the
+mixins add no name that a parameter could collide with (see #1668). Registering with `auto_revoke` through a required
+interface now queries once instead of twice; this is the only behavior change.
 
 ### Generic interfaces
 

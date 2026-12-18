@@ -462,6 +462,8 @@ WINRT_EXPORT namespace winrt::impl
     //   and the query's error thrown as hresult_error if the query fails. It does what impl::as does, without the overloads
     //   and result wrappers that make that costlier to instantiate for every interface. The function template only names
     //   the queried type, so that WINRT_DIAGNOSTICS counts queries by name.
+    // - try_as_abi is the same, except that it returns null if the query fails, as impl::try_as does. Conversions to the
+    //   interfaces that an interface requires use it.
     inline void check_abi(std::int32_t const result)
     {
         check_hresult(result);
@@ -487,6 +489,28 @@ WINRT_EXPORT namespace winrt::impl
 #endif
 
         return as_abi(ptr, id);
+    }
+
+    inline void* try_as_abi(void* const ptr, guid const& id) noexcept
+    {
+        void* result{};
+
+        if (ptr)
+        {
+            static_cast<unknown_abi*>(ptr)->QueryInterface(id, &result);
+        }
+
+        return result;
+    }
+
+    template <typename To>
+    void* try_as_abi(void* const ptr, guid const& id) noexcept
+    {
+#ifdef WINRT_DIAGNOSTICS
+        get_diagnostics_info().add_query<To>();
+#endif
+
+        return try_as_abi(ptr, id);
     }
 
     template <typename Base, typename Derive, typename MemberPointer, typename ...Args>
