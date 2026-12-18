@@ -50,3 +50,11 @@ TEST_CASE("class_collisions with members from another namespace")
     STATIC_REQUIRE(!can_call_close<ICloser>::value);
     STATIC_REQUIRE(!can_call_close<Closer>::value);
 }
+
+// FastCloser is a fast ABI class whose default interface requires IClosable, so it reaches IClosable through its default
+// interface, once: calling Close() on it, and converting it to IClosable, aren't ambiguous.
+TEST_CASE("class_collisions with a fast ABI class")
+{
+    STATIC_REQUIRE(can_call_close<FastCloser>::value);
+    STATIC_REQUIRE(std::is_convertible_v<FastCloser, IClosable>);
+}

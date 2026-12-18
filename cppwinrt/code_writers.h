@@ -3487,10 +3487,11 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
     }
 
     // The interfaces that a fast ABI class lists in impl::require<>: those that aren't exclusive to it (the methods of its
-    // exclusive interfaces are called through its default interface)
+    // exclusive interfaces are called through its default interface), other than those it reaches through its default
+    // interface, which has their members itself (listing them again would make those members ambiguous)
     static bool is_fast_class_require(interface_info const& info)
     {
-        return !info.exclusive;
+        return !info.exclusive && (!info.defaulted || info.base);
     }
 
     static void write_class_requires(writer& w, TypeDef const& type)
