@@ -794,7 +794,9 @@ template <typename D = JsonArray> auto begin() const { return impl::get_begin_it
 template <typename D = JsonArray> auto end() const { return impl::get_end_iterator(static_cast<D const&>(*this)); }
 ```
 
-A type's own `begin()` and `end()` hide those of its bases, so a range-based `for` picks the same iterator as before.
+A type's own `begin()` and `end()` hide those of its bases, so a range-based `for` picks the same iterator as before. A
+type doesn't declare the one that has the name of its class: a class can't have such a member (one inherited from
+`consume_t` was hidden by the class's name), and in `XxxT<D>`, it would hide the class from the constructors.
 
 ### Async `get()`, `wait_for()`, and other members cppwinrt adds
 
@@ -1669,7 +1671,8 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
 - **Public surface.** Projected interfaces and classes have the same members, conversions, and constructors. Member
   function pointers to projected methods still work (the methods are not templates). `begin()` and `end()` of runtime
   classes and non-generic interfaces are member templates, so taking their address needs an empty template argument
-  list, as in `&JsonArray::begin<>`.
+  list, as in `&JsonArray::begin<>`. The implementation type of a composable iterable class named `begin` or `end`
+  doesn't get the member of that name.
 - **ABI and layout.** Unchanged: projected objects are one pointer; implementation types keep their size.
 - **Internals.** `impl::consume`, `impl::consume_t`, `impl::require`, `impl::require_one`, `impl::base`,
   `impl::base_one`, `impl::consume_general`, `impl::consume_noexcept`, and `impl::consume_noexcept_remove_overload` are

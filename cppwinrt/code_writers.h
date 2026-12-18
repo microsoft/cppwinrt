@@ -1340,11 +1340,18 @@ namespace cppwinrt
     // has GetAt, and First() otherwise. A type declares them if it is iterable or lists an iterable in impl::require<>, so
     // each writer decides with the same condition as for that list. Their bodies call GetAt() or First(), which the
     // namespace header defines after the type, so they must only be compiled when they're called. The members of a class
-    // template are; a type that isn't a template declares them as member templates instead.
-    static void write_iterable_members(writer& w, std::string_view const& self, bool is_template)
+    // template are; a type that isn't a template declares them as member templates instead. A type doesn't declare the one
+    // that has the name of its class: a class can't have such a member, and in XxxT<D>, it would hide the class from the
+    // constructors.
+    static void write_iterable_members(writer& w, std::string_view const& self, std::string_view const& class_name, bool is_template)
     {
         auto write_member = [&](std::string_view const& name, std::string_view const& helper)
         {
+            if (name == class_name)
+            {
+                return;
+            }
+
             if (is_template)
             {
                 w.write("        auto %() const { return impl::%(static_cast<% const&>(*this)); }\n", name, helper, self);
@@ -2267,13 +2274,13 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
     }
 
     // The begin() and end() of an iterable composable class use the implementation type (a fast_iterator when it has GetAt)
-    static void write_class_override_iterable(writer& w, get_interfaces_t const& interfaces)
+    static void write_class_override_iterable(writer& w, std::string_view const& type_name, get_interfaces_t const& interfaces)
     {
         for (auto&& [name, info] : interfaces)
         {
             if (is_class_override_require(info) && is_iterable(info.type))
             {
-                write_iterable_members(w, "D", true);
+                write_iterable_members(w, "D", type_name, true);
                 return;
             }
         }
@@ -2472,7 +2479,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
             bind<write_class_override_defaults>(interfaces),
             type_name,
             bind<write_class_override_friends>(interfaces),
-            bind<write_class_override_iterable>(interfaces),
+            bind<write_class_override_iterable>(type_name, interfaces),
             bind<write_class_override_constructors>(type, factories),
             bind<write_class_override_usings>(interfaces));
     }
@@ -2507,7 +2514,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
 
         if (iterable)
         {
-            write_iterable_members(w, self, !empty(type.GenericParam()));
+            write_iterable_members(w, self, self, !empty(type.GenericParam()));
         }
     }
 
@@ -3130,7 +3137,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         {
             if (is_class_require(info) && is_iterable(info.type))
             {
-                write_iterable_members(w, type.TypeName(), false);
+                write_iterable_members(w, type.TypeName(), type.TypeName(), false);
                 return;
             }
         }
@@ -3142,7 +3149,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         {
             if (is_fast_class_require(info) && is_iterable(info.type))
             {
-                write_iterable_members(w, type.TypeName(), false);
+                write_iterable_members(w, type.TypeName(), type.TypeName(), false);
                 return;
             }
         }

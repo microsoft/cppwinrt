@@ -816,7 +816,7 @@ catch (...) { return winrt::to_hresult(); }
 
                             if (iterable.empty() && is_iterable(info.type))
                             {
-                                iterable = w.write_temp("\n%", bind<write_iterable_members>("D", true));
+                                iterable = w.write_temp("\n%", bind<write_iterable_members>("D", type_name, true));
                                 iterable.pop_back();
                             }
                         }
