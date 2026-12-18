@@ -756,7 +756,7 @@ catch (...) { return winrt::to_hresult(); }
         using class_type = @::%;
         using implements_type = typename %_base::implements_type;
         using implements_type::implements_type;
-        %%
+        %%%
         hstring GetRuntimeClassName() const override
         {
             return L"%.%";
@@ -773,6 +773,7 @@ catch (...) { return winrt::to_hresult(); }
             std::string external_requires;
             std::string external_protected_requires;
             std::string friends;
+            std::string iterable;
 
             if (base_type)
             {
@@ -812,6 +813,12 @@ catch (...) { return winrt::to_hresult(); }
                             ++base_interfaces_count;
                             external_requires += ", ";
                             external_requires += name;
+
+                            if (iterable.empty() && is_iterable(info.type))
+                            {
+                                iterable = w.write_temp("\n%", bind<write_iterable_members>("D", type_name, true));
+                                iterable.pop_back();
+                            }
                         }
                     }
 
@@ -861,6 +868,7 @@ catch (...) { return winrt::to_hresult(); }
                 type_name,
                 composable_base_name,
                 friends,
+                iterable,
                 type_namespace,
                 type_name,
                 bind<write_component_class_override_constructors>(type),

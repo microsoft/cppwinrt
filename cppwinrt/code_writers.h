@@ -1330,6 +1330,42 @@ namespace cppwinrt
         }
     }
 
+    static bool is_iterable(TypeDef const& type)
+    {
+        auto const name = type_name(type);
+        return name == "Windows.Foundation.Collections.IIterable`1" || name == "Windows.UI.Xaml.Interop.IBindableIterable";
+    }
+
+    // begin() and end() choose the iterator from the type that declares them: an index-based fast_iterator over it when it
+    // has GetAt, and First() otherwise. A type declares them if it is iterable or lists an iterable in impl::require<>, so
+    // each writer decides with the same condition as for that list. Their bodies call GetAt() or First(), which the
+    // namespace header defines after the type, so they must only be compiled when they're called. The members of a class
+    // template are; a type that isn't a template declares them as member templates instead. A type doesn't declare the one
+    // that has the name of its class: a class can't have such a member, and in XxxT<D>, it would hide the class from the
+    // constructors.
+    static void write_iterable_members(writer& w, std::string_view const& self, std::string_view const& class_name, bool is_template)
+    {
+        auto write_member = [&](std::string_view const& name, std::string_view const& helper)
+        {
+            if (name == class_name)
+            {
+                return;
+            }
+
+            if (is_template)
+            {
+                w.write("        auto %() const { return impl::%(static_cast<% const&>(*this)); }\n", name, helper, self);
+            }
+            else
+            {
+                w.write("        template <typename D = %> auto %() const { return impl::%(static_cast<D const&>(*this)); }\n", self, name, helper);
+            }
+        };
+
+        write_member("begin", "get_begin_iterator");
+        write_member("end", "get_end_iterator");
+    }
+
     static void write_consume_extensions(writer& w, TypeDef const& type)
     {
         type_name type_name(type);
@@ -1510,20 +1546,6 @@ namespace cppwinrt
         // Use only when the STA is not presenting UI and blocking is known to be safe.
         auto get_unchecked() const;
         auto wait_for(Windows::Foundation::TimeSpan const& timeout) const;
-)");
-        }
-        else if (type_name == "Windows.Foundation.Collections.IIterable`1")
-        {
-            w.write(R"(
-        auto begin() const;
-        auto end() const;
-)");
-        }
-        else if (type_name == "Windows.UI.Xaml.Interop.IBindableIterable")
-        {
-            w.write(R"(
-        auto begin() const;
-        auto end() const;
 )");
         }
     }
@@ -2161,11 +2183,17 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         }
     }
 
+    // The interfaces that XxxT<D> lists in impl::require<>
+    static bool is_class_override_require(interface_info const& info)
+    {
+        return !info.overridable && !info.is_protected;
+    }
+
     static void write_class_override_requires(writer& w, get_interfaces_t const& interfaces)
     {
         for (auto&& [name, info] : interfaces)
         {
-            if (!info.overridable && !info.is_protected)
+            if (is_class_override_require(info))
             {
                 w.write(", %", name);
             }
@@ -2241,6 +2269,19 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
             else if (info.overridable)
             {
                 w.write("\n        friend impl::produce<D, %>;", name);
+            }
+        }
+    }
+
+    // The begin() and end() of an iterable composable class use the implementation type (a fast_iterator when it has GetAt)
+    static void write_class_override_iterable(writer& w, std::string_view const& type_name, get_interfaces_t const& interfaces)
+    {
+        for (auto&& [name, info] : interfaces)
+        {
+            if (is_class_override_require(info) && is_iterable(info.type))
+            {
+                write_iterable_members(w, "D", type_name, true);
+                return;
             }
         }
     }
@@ -2421,7 +2462,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         impl::base<D, %%>%
     {
         using composable = %;%
-    protected:
+%    protected:
 %%    };
 )";
 
@@ -2438,6 +2479,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
             bind<write_class_override_defaults>(interfaces),
             type_name,
             bind<write_class_override_friends>(interfaces),
+            bind<write_class_override_iterable>(type_name, interfaces),
             bind<write_class_override_constructors>(type, factories),
             bind<write_class_override_usings>(interfaces));
     }
@@ -2459,6 +2501,21 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         }
 
         w.write('>');
+    }
+
+    static void write_interface_iterable(writer& w, TypeDef const& type, std::string_view const& self)
+    {
+        bool iterable = is_iterable(type);
+
+        for (auto&& [name, info] : get_interfaces(w, type))
+        {
+            iterable = iterable || is_iterable(info.type);
+        }
+
+        if (iterable)
+        {
+            write_iterable_members(w, self, self, !empty(type.GenericParam()));
+        }
     }
 
     static void write_interface_usings(writer& w, TypeDef const& type)
@@ -2561,7 +2618,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
     {
         %(std::nullptr_t = nullptr) noexcept {}
         %(void* ptr, take_ownership_from_abi_t) noexcept : winrt::Windows::Foundation::IInspectable(ptr, take_ownership_from_abi) {}
-%%    };
+%%%    };
 )";
 
             w.write(format,
@@ -2571,6 +2628,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
                 type_name,
                 type_name,
                 bind<write_interface_usings>(type),
+                bind<write_interface_iterable>(type, type_name),
                 bind<write_interface_extensions>(type));
         }
         else
@@ -2584,7 +2642,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
     {%
         %(std::nullptr_t = nullptr) noexcept {}
         %(void* ptr, take_ownership_from_abi_t) noexcept : winrt::Windows::Foundation::IInspectable(ptr, take_ownership_from_abi) {}
-%%    };
+%%%    };
 )";
 
             w.write(format,
@@ -2596,6 +2654,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
                 type_name,
                 type_name,
                 bind<write_interface_usings>(type),
+                bind<write_interface_iterable>(type, type_name),
                 bind<write_interface_extensions>(type));
         }
     }
@@ -2989,13 +3048,27 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         return promote;
     }
 
+    // The interfaces that a class lists in impl::require<>: those it doesn't get through its default interface, other than
+    // protected and overridable ones
+    static bool is_class_require(interface_info const& info)
+    {
+        return (!info.defaulted || info.base) && !info.is_protected && !info.overridable;
+    }
+
+    // The interfaces that a fast ABI class lists in impl::require<>: those that aren't exclusive to it (the methods of its
+    // exclusive interfaces are called through its default interface)
+    static bool is_fast_class_require(interface_info const& info)
+    {
+        return !info.exclusive;
+    }
+
     static void write_class_requires(writer& w, TypeDef const& type)
     {
         bool first = true;
 
         for (auto&& [interface_name, info] : get_interfaces(w, type))
         {
-            if ((!info.defaulted || info.base) && (!info.is_protected && !info.overridable))
+            if (is_class_require(info))
             {
                 if (first)
                 {
@@ -3019,7 +3092,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
 
         for (auto&& [interface_name, info] : get_interfaces(w, type))
         {
-            if (!info.exclusive)
+            if (is_fast_class_require(info))
             {
                 if (first)
                 {
@@ -3055,6 +3128,30 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         if (!first)
         {
             w.write('>');
+        }
+    }
+
+    static void write_class_iterable(writer& w, TypeDef const& type)
+    {
+        for (auto&& [interface_name, info] : get_interfaces(w, type))
+        {
+            if (is_class_require(info) && is_iterable(info.type))
+            {
+                write_iterable_members(w, type.TypeName(), type.TypeName(), false);
+                return;
+            }
+        }
+    }
+
+    static void write_fast_class_iterable(writer& w, TypeDef const& type)
+    {
+        for (auto&& [interface_name, info] : get_interfaces(w, type))
+        {
+            if (is_fast_class_require(info) && is_iterable(info.type))
+            {
+                write_iterable_members(w, type.TypeName(), type.TypeName(), false);
+                return;
+            }
         }
     }
 
@@ -3376,7 +3473,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
     {
         %(std::nullptr_t) noexcept {}
         %(void* ptr, take_ownership_from_abi_t) noexcept : %(ptr, take_ownership_from_abi) {}
-%%%    };
+%%%%    };
 )";
 
         w.write(format,
@@ -3389,6 +3486,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
             base_type,
             bind<write_constructor_declarations>(type, factories),
             bind<write_class_usings>(type),
+            bind<write_class_iterable>(type),
             bind_each<write_static_declaration>(factories, type));
     }
 
@@ -3401,7 +3499,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
     {
         %(std::nullptr_t) noexcept {}
         %(void* ptr, take_ownership_from_abi_t) noexcept : %(ptr, take_ownership_from_abi) {}
-%%%    };
+%%%%    };
 )";
 
         w.write(format,
@@ -3413,6 +3511,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
             base_type,
             bind<write_constructor_declarations>(type, factories),
             bind<write_fast_class_base_declarations>(type),
+            bind<write_fast_class_iterable>(type),
             bind_each<write_static_declaration>(factories, type));
     }
 

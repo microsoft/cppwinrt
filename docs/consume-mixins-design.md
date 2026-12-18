@@ -50,18 +50,20 @@ implementation type checks the layout the mixins rely on at compile time (see
 
 ## Roadmap
 
-The change lands in master in five stages, each a pull request that builds and passes CI on its own:
+The change lands in master in five stages, each one or more pull requests that build and pass CI on their own:
 
 1. **Tests and layout checks.** Tests for behavior that the later stages must preserve (see
    [Test suites](#test-suites)), and the generated layout checks of runtime classes (see
    [Layout guarantees](#layout-guarantees-and-their-checks)).
-2. **Generics and iterators.** Each iterable type declares its own `begin()` and `end()`, the iterator operators belong
-   to the iterator interfaces, and using-declarations are ordered by namespace (see
-   [Generic interfaces](#generic-interfaces) and [Iteration](#iteration-begin-and-end)).
+2. **Iteration.** Each type that is iterable or requires an iterable declares its own `begin()` and `end()` (see
+   [Iteration](#iteration-begin-and-end)).
 3. **QueryInterface and result-check helpers** without per-type template machinery (see
    [QueryInterface helpers](#queryinterface-helpers-and-error-reporting)).
-4. **Projected types.** Interfaces call their own ABI through non-template `direct_X` mixins, required interfaces go
-   through shared `require_X` mixins, and runtime classes use `require_X` and `base_C`.
+4. **Projected types.** Interfaces call their own ABI through non-template `direct_X` mixins, which also get the
+   [members that cppwinrt adds](#async-get-wait_for-and-other-members-cppwinrt-adds), including the iterator operators;
+   required interfaces go through shared `require_X` mixins, with using-declarations ordered by namespace (see
+   [Name collisions stay ambiguous](#name-collisions-stay-ambiguous)); and runtime classes use `require_X` and
+   `base_C`.
 5. **Composable implementation types and components** use the mixins (see
    [Composable implementation types](#composable-implementation-types)), and the CRTP consume templates are removed.
 
@@ -635,16 +637,18 @@ Windows platform projection.
 The order of the using-declarations doesn't matter to name lookup, but it matters to MSVC 14.52 and later, which reject
 a class (C3779, "a function that returns 'auto' cannot be used before it is defined") when the using-declaration of a
 member whose `auto` return type is already deduced follows that of a same-signature member whose return type isn't
-deduced yet; 14.44 accepts it. On master, both candidates were members of consume template specializations, which
-aren't deduced until a call instantiates them, and that can't happen before the class body. A mixin's member is deduced
-as soon as its namespace's header has been included: `require_Windows_UI_Xaml_IFrameworkElement::Style()` usually is by
-the time `MapControl` is defined, because `Windows.UI.Xaml.h` is included first as a parent namespace (or imported as a
-module), and `IMapControl::Style()` never is, because a namespace's definitions follow its `.1.h` and `.2.h`. So
-cppwinrt lists the members of a header's own namespace last (first in `XxxT<D>`, which follows that namespace's
-definitions), and an undeduced member never precedes a deduced one with the same signature. A collision between members
-of two other namespaces could still depend on include order, but none exists in the Windows SDK, the OS metadata, or
-WinUI 2.8. Declaring the mixins' methods with their return types would make the order irrelevant, but `auto` makes
-calling a method whose namespace header isn't included a compile error rather than a link error.
+deduced yet; 14.44 accepts it. This is tracked as an MSVC regression in
+[Developer Community issue 11194107](https://developercommunity.visualstudio.com/t/MSVC-C3779-on-same-signature-base-using-/11194107).
+On master, both candidates were members of consume template specializations, which aren't deduced until a call
+instantiates them, and that can't happen before the class body. A mixin's member is deduced as soon as its namespace's
+header has been included: `require_Windows_UI_Xaml_IFrameworkElement::Style()` usually is by the time `MapControl` is
+defined, because `Windows.UI.Xaml.h` is included first as a parent namespace (or imported as a module), and
+`IMapControl::Style()` never is, because a namespace's definitions follow its `.1.h` and `.2.h`. So cppwinrt lists the
+members of a header's own namespace last (first in `XxxT<D>`, which follows that namespace's definitions), and an
+undeduced member never precedes a deduced one with the same signature. A collision between members of two other
+namespaces could still depend on include order, but none exists in the Windows SDK, the OS metadata, or WinUI 2.8.
+Declaring the mixins' methods with their return types would make the order irrelevant, but `auto` makes calling a
+method whose namespace header isn't included a compile error rather than a link error.
 
 ### Events and `auto_revoke`
 
@@ -770,17 +774,29 @@ Being templates, generic mixins are still compiled only for the element types th
 `First()` otherwise. Since `D` was the type that requires the iterable, the most specific iterator was chosen.
 
 **After.** The mixins don't know `D`, so `begin()` and `end()` are written into every interface, class, and composable
-`XxxT<D>` that requires an iterable (`IIterable<T>` or `IBindableIterable`) other than through its default interface.
-They are member templates whose parameter defaults to that type:
+`XxxT<D>` that requires an iterable (`IIterable<T>` or `IBindableIterable`) other than through its default interface,
+with that type in place of `D`. Their bodies call `GetAt()` or `First()`, which the namespace header defines after the
+type, so they must only be compiled when they're called. In class templates (generic interfaces and `XxxT<D>`), they
+are ordinary members, which are only compiled when called anyway:
 
 ```cpp
 // impl/Windows.Foundation.Collections.1.h, in IVectorView<T>
-template <typename D = IVectorView> auto begin() const { return impl::get_begin_iterator(static_cast<D const&>(*this)); }
-template <typename D = IVectorView> auto end() const { return impl::get_end_iterator(static_cast<D const&>(*this)); }
+auto begin() const { return impl::get_begin_iterator(static_cast<IVectorView const&>(*this)); }
+auto end() const { return impl::get_end_iterator(static_cast<IVectorView const&>(*this)); }
 ```
 
-The template parameter lets the body, which needs the complete type, be written inside the class. A type's own
-`begin()` and `end()` hide those of its bases, so a range-based `for` picks the same iterator as before.
+In other types (runtime classes and non-generic interfaces), they are member templates whose parameter defaults to the
+type, which delays compiling their bodies the same way:
+
+```cpp
+// impl/Windows.Data.Json.2.h, in JsonArray
+template <typename D = JsonArray> auto begin() const { return impl::get_begin_iterator(static_cast<D const&>(*this)); }
+template <typename D = JsonArray> auto end() const { return impl::get_end_iterator(static_cast<D const&>(*this)); }
+```
+
+A type's own `begin()` and `end()` hide those of its bases, so a range-based `for` picks the same iterator as before. A
+type doesn't declare the one that has the name of its class: a class can't have such a member (one inherited from
+`consume_t` was hidden by the class's name), and in `XxxT<D>`, it would hide the class from the constructors.
 
 ### Async `get()`, `wait_for()`, and other members cppwinrt adds
 
@@ -1653,7 +1669,10 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
 ## Compatibility
 
 - **Public surface.** Projected interfaces and classes have the same members, conversions, and constructors. Member
-  function pointers to projected methods still work (the methods are not templates).
+  function pointers to projected methods still work (the methods are not templates). `begin()` and `end()` of runtime
+  classes and non-generic interfaces are member templates, so taking their address needs an empty template argument
+  list, as in `&JsonArray::begin<>`. The implementation type of a composable iterable class named `begin` or `end`
+  doesn't get the member of that name.
 - **ABI and layout.** Unchanged: projected objects are one pointer; implementation types keep their size.
 - **Internals.** `impl::consume`, `impl::consume_t`, `impl::require`, `impl::require_one`, `impl::base`,
   `impl::base_one`, `impl::consume_general`, `impl::consume_noexcept`, and `impl::consume_noexcept_remove_overload` are
