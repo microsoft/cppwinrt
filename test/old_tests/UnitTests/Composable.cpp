@@ -145,16 +145,16 @@ namespace
     }
 
     template <typename T, typename = void>
-    struct has_ProtectedMember : std::false_type { };
+    struct has_ProtectedMethod : std::false_type { };
 
     template <typename T>
-    struct has_ProtectedMember<T, std::enable_if_t<std::is_member_function_pointer_v<decltype(&T::ProtectedMember)>>> : std::true_type { };
+    struct has_ProtectedMethod<T, std::enable_if_t<std::is_member_function_pointer_v<decltype(&T::ProtectedMethod)>>> : std::true_type { };
 
     // make sure we can't access protected members directly
-    static_assert(!has_ProtectedMember<Composable::Base>::value);
-    static_assert(!has_ProtectedMember<Composable::Derived>::value);
-    static_assert(!has_ProtectedMember<Foo>::value);
-    static_assert(!has_ProtectedMember<Bar>::value);
+    static_assert(!has_ProtectedMethod<Composable::Base>::value);
+    static_assert(!has_ProtectedMethod<Composable::Derived>::value);
+    static_assert(!has_ProtectedMethod<Foo>::value);
+    static_assert(!has_ProtectedMethod<Bar>::value);
 
     // make sure we can't implicitly convert to IBaseProtected
     static_assert(!std::is_convertible_v<Composable::Base, Composable::IBaseProtected>);
