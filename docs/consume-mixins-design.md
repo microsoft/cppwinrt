@@ -258,13 +258,14 @@ inline auto direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCa
     DependencyProperty const& dp, DependencyPropertyChangedCallback const& callback) const
 {
     std::int64_t result{};
-    check_abi((*(abi_t<IDependencyObject2>**)this)->RegisterPropertyChangedCallback(*(void**)(&dp), *(void**)(&callback), &result));
+    impl::check_abi((*(abi_t<IDependencyObject2>**)this)->RegisterPropertyChangedCallback(*(void**)(&dp), *(void**)(&callback), &result));
     return result;
 }
 ```
 
 `*(abi_t<X>**)this` reads the object's `m_ptr` (see [How a mixin finds the object](#how-a-mixin-finds-the-object)), and
 `check_abi` throws if the call failed (see [QueryInterface helpers and error reporting](#queryinterface-helpers-and-error-reporting)).
+The call is qualified, because a parameter from metadata can be named `check_abi`.
 Statics and constructors are unchanged: `Grid::GetRow` still calls
 `impl::call_factory<Grid, IGridStatics>([&](IGridStatics const& f) { return f.GetRow(element); })`, where `f.GetRow` is
 now `direct_..._IGridStatics::GetRow`.
@@ -686,24 +687,24 @@ the interface itself. `require_X` queries once and calls `direct_X`'s overloads 
 
 ```cpp
 // impl/Windows.UI.Xaml.0.h, in direct_Windows_UI_Xaml_IUIElement and in require_Windows_UI_Xaml_IUIElement
-template <typename R = PointerPressed_revoker> [[nodiscard]] auto PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const;
+template <typename winrt_impl_revoker = PointerPressed_revoker> [[nodiscard]] auto PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const;
 
 // Windows.UI.Xaml.h
 inline auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(Input::PointerEventHandler const& handler) const
 {
     winrt::event_token token{};
-    check_abi((*(abi_t<IUIElement>**)this)->add_PointerPressed(*(void**)(&handler), put_abi(token)));
+    impl::check_abi((*(abi_t<IUIElement>**)this)->add_PointerPressed(*(void**)(&handler), put_abi(token)));
     return token;
 }
-template <typename R> auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
+template <typename winrt_impl_revoker> auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
 {
-    return R{ static_cast<IUIElement const&>(*this), PointerPressed(handler) };
+    return winrt_impl_revoker{ static_cast<IUIElement const&>(*this), PointerPressed(handler) };
 }
 inline auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(winrt::event_token const& token) const noexcept
 {
     (*(abi_t<IUIElement>**)this)->remove_PointerPressed(impl::bind_in(token));
 }
-template <typename R> auto require_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
+template <typename winrt_impl_revoker> auto require_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
 {
     return winrt_impl_as().direct_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke, handler);
 }
@@ -712,7 +713,9 @@ template <typename R> auto require_Windows_UI_Xaml_IUIElement::PointerPressed(au
 The `auto_revoke` overloads are member templates in both mixins, so the revoker class
 `impl::event_revoker<X, &remove_E>`, one specialization per event, is only instantiated for the events that a program
 revokes automatically, as with master. `require_X`'s doesn't use its template parameter; making both sides templates
-keeps collisions between them ambiguous. Registering with `auto_revoke` through a required interface now queries once
+keeps collisions between them ambiguous. The parameter's name has the `winrt_impl_` prefix of the generator's other
+names in the scope of a method's parameters, such as `winrt_impl_result`, so that the name of the handler's parameter
+from metadata can't collide with it. Registering with `auto_revoke` through a required interface now queries once
 instead of twice; this is the only behavior change.
 
 ### Generic interfaces

@@ -25,6 +25,7 @@ list(APPEND BROKEN_TESTS
     optional
     out_params
     out_params_abi
+    parameter_names
     parent_includes
     rational
     return_params

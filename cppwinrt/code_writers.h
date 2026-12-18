@@ -1058,8 +1058,9 @@ namespace cppwinrt
             if (direct)
             {
                 // A member template, so the revoker class is only instantiated for the events that a program revokes
-                // automatically
-                w.write("        template <typename R = %_revoker> [[nodiscard]] auto %(auto_revoke_t, %) const;\n",
+                // automatically. Its parameter has the winrt_impl_ prefix, like the generator's other names in the scope of
+                // a method's parameters, so that no parameter name from metadata collides with it.
+                w.write("        template <typename winrt_impl_revoker = %_revoker> [[nodiscard]] auto %(auto_revoke_t, %) const;\n",
                     method_name,
                     method_name,
                     bind<write_consume_params>(signature));
@@ -1313,9 +1314,10 @@ namespace cppwinrt
         }
         else
         {
+            // check_abi is qualified, since a parameter from metadata can have that name
             format = R"(    %auto direct_%%::%(%) const
     {%
-        check_abi((*(abi_t<%>**)this)->%(%));%
+        impl::check_abi((*(abi_t<%>**)this)->%(%));%
     }
 )";
         }
@@ -1334,9 +1336,9 @@ namespace cppwinrt
 
         if (is_add_overload(method))
         {
-            format = R"(    %template <typename R> auto direct_%%::%(auto_revoke_t, %) const
+            format = R"(    %template <typename winrt_impl_revoker> auto direct_%%::%(auto_revoke_t, %) const
     {
-        return R{ static_cast<% const&>(*this), %(%) };
+        return winrt_impl_revoker{ static_cast<% const&>(*this), %(%) };
     }
 )";
 
