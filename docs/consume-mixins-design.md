@@ -346,11 +346,14 @@ in each of its forwarders (see [Forwarders: shared query vs inline query](#forwa
 A class derives from many mixins, each with its own `winrt_impl_as()`, but a forwarder's call finds its own mixin's,
 because name lookup starts in the class that the forwarder is a member of. The `winrt_impl_` prefix, used for the
 generator's other internal names, keeps it from colliding with a projected method, and calling it through `this->`
-keeps a parameter of the forwarder from hiding it. A forwarder of a non-generic `X` names `direct_X`'s method explicitly
-(`.direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback`), so that the call always reaches `X`'s
-own method through `X`'s pointer. Otherwise, if an interface that `X` requires had a method with the same name and
-parameters, `X`'s using-declarations (see [Name collisions stay ambiguous](#name-collisions-stay-ambiguous)) would make
-the call ambiguous. However many types require `X`, a TU compiles `require_X` once.
+keeps a parameter of the forwarder from hiding it. A forwarder names `direct_X`'s method explicitly
+(`.direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback`, or `.direct_..._IVector<T>::GetAt` for
+a generic `X`), so that the call always reaches `X`'s own method through `X`'s pointer. Otherwise, if an interface that
+`X` requires had a method with the same name and parameters, `X`'s using-declarations (see
+[Name collisions stay ambiguous](#name-collisions-stay-ambiguous)) would make the call ambiguous. A forwarder whose
+method has output arrays clears them before the query (`winrt::put_abi(value); return this->winrt_impl_as()...`), as a
+consume template's call clears them before `consume_general` queries, so that they are empty if the query fails.
+However many types require `X`, a TU compiles `require_X` once.
 
 ### Base classes: `base_one<D, B>` becomes `base_C`
 

@@ -170,6 +170,19 @@ namespace test_component
         void StubMethod();
     }
 
+    // An interface with output arrays, and an interface that requires it, which an implementation can claim without
+    // implementing the first, to test what the output arrays hold when the query for a required interface fails
+    interface IOutputArrays
+    {
+        void OutStringArray(out String[] value);
+        void RefStringArray(ref String[] value);
+    }
+
+    [version(1), uuid(D849CE3C-C4DC-4A69-9821-7153BC86DAE1)]
+    interface IRequiresOutputArrays requires IOutputArrays
+    {
+    }
+
     namespace Structs
     {
         struct All

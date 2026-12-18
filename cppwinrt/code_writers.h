@@ -1391,10 +1391,25 @@ namespace cppwinrt
         }
     }
 
+    // Clears a method's output arrays as write_abi_args's put_abi() does, for require_X's forwarders (see
+    // write_require_definition). put_abi is qualified so that a parameter from metadata can't hide it.
+    static void write_require_output_arrays(writer& w, method_signature const& signature)
+    {
+        for (auto&& [param, param_signature] : signature.params())
+        {
+            if (!param.Flags().In() && get_category(param_signature->Type()) == param_category::array_type)
+            {
+                w.write("winrt::put_abi(%); ", param.Name());
+            }
+        }
+    }
+
     // The methods of require_X call direct_X's method on the X that winrt_impl_as() queries for, which throws if the object
-    // doesn't implement X (and terminates, in a noexcept method). Non-generic ones name direct_X explicitly, so that a
-    // same-named member of an interface that X requires can't interfere. They call winrt_impl_as() through this->, and an
-    // auto_revoke overload passes winrt::auto_revoke qualified, so that a parameter from metadata can't hide either name.
+    // doesn't implement X (and terminates, in a noexcept method). They name direct_X explicitly, so that a same-named member
+    // of an interface that X requires can't interfere. They call winrt_impl_as() through this->, and an auto_revoke overload
+    // passes winrt::auto_revoke qualified, so that a parameter from metadata can't hide either name. Output arrays are
+    // cleared first, as a call through a consume template clears them before it queries, so that they are empty if the
+    // query fails.
     static void write_require_definition(writer& w, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name)
     {
         auto method_name = get_name(method);
@@ -1403,9 +1418,9 @@ namespace cppwinrt
         auto const generic = !empty(generics);
         auto const template_head = generic ? w.write_temp("template <%> ", bind<write_generic_typenames>(generics)) : std::string{};
         auto const template_args = generic ? w.write_temp("<%>", bind_list(", ", generics)) : std::string{};
-        auto const direct = generic ? std::string{} : w.write_temp("direct_%::", type_impl_name);
+        auto const direct = w.write_temp("direct_%%::", type_impl_name, template_args);
 
-        auto format = R"(    %auto require_%%::%(%) const% { return this->winrt_impl_as().%%(%); }
+        auto format = R"(    %auto require_%%::%(%) const% { %return this->winrt_impl_as().%%(%); }
 )";
 
         w.write(format,
@@ -1415,6 +1430,7 @@ namespace cppwinrt
             method_name,
             bind<write_consume_params>(signature),
             is_noexcept(method) ? " noexcept" : "",
+            bind<write_require_output_arrays>(signature),
             direct,
             method_name,
             bind<write_consume_args>(signature));
