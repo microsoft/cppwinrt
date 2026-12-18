@@ -687,7 +687,7 @@ the interface itself. `require_X` queries once and calls `direct_X`'s overloads 
 
 ```cpp
 // impl/Windows.UI.Xaml.0.h, in direct_Windows_UI_Xaml_IUIElement and in require_Windows_UI_Xaml_IUIElement
-template <typename winrt_impl_revoker = PointerPressed_revoker> [[nodiscard]] auto PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const;
+template <typename = PointerPressed_revoker> [[nodiscard]] auto PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const;
 
 // Windows.UI.Xaml.h
 inline auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(Input::PointerEventHandler const& handler) const
@@ -696,15 +696,15 @@ inline auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(Input::PointerEven
     impl::check_abi((*(abi_t<IUIElement>**)this)->add_PointerPressed(*(void**)(&handler), put_abi(token)));
     return token;
 }
-template <typename winrt_impl_revoker> auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
+template <typename D> auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
 {
-    return winrt_impl_revoker{ static_cast<IUIElement const&>(*this), PointerPressed(handler) };
+    return D{ static_cast<IUIElement const&>(*this), PointerPressed(handler) };
 }
 inline auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(winrt::event_token const& token) const noexcept
 {
     (*(abi_t<IUIElement>**)this)->remove_PointerPressed(impl::bind_in(token));
 }
-template <typename winrt_impl_revoker> auto require_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
+template <typename> auto require_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
 {
     return winrt_impl_as().direct_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke, handler);
 }
@@ -715,9 +715,11 @@ The `auto_revoke` overloads are member templates in both mixins, so the revoker 
 revokes automatically, as with master. `require_X`'s doesn't use its template parameter; making both sides templates
 keeps collisions between them ambiguous. Until the consume templates are removed (see [Roadmap](#roadmap)), their
 `auto_revoke` overloads are member templates too, so that their collisions with the mixins' stay ambiguous as well. The
-parameter's name has the `winrt_impl_` prefix of the generator's other names in the scope of a method's parameters, such
-as `winrt_impl_result`, so that the name of the handler's parameter from metadata can't collide with it. Registering
-with `auto_revoke` through a required interface now queries once instead of twice; this is the only behavior change.
+template parameter is unnamed, except in the definition of `direct_X`'s overload, which constructs the revoker as the
+template parameter, so that its class is only instantiated with the overload. That one is named `D`, which no parameter
+from metadata can have while every method is also declared in a consume template `consume_X<D>`, so that the overloads
+add no name that a parameter could collide with (see #1668). Registering with `auto_revoke` through a required interface
+now queries once instead of twice; this is the only behavior change.
 
 ### Generic interfaces
 

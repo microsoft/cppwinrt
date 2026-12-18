@@ -346,8 +346,8 @@ namespace test_component
         }
     }
 
-    // Parameters with names that the generated code must not use for its own names in their scope. The event is declared
-    // with its accessors, since that's the only way to name its handler's parameter.
+    // Parameters with names that the generated code must not use for its own names in their scope. The events are declared
+    // with their accessors, since that's the only way to name a handler's parameter.
     namespace ParameterNames
     {
         [version(1), uuid(4623A29D-2C85-4AB6-86E8-D79D9AE9060B)]
@@ -356,6 +356,8 @@ namespace test_component
             HRESULT Method([in] INT32 check_abi);
             [eventadd] HRESULT Changed([in] Windows.Foundation.EventHandler<INT32>* R, [out, retval] EventRegistrationToken* token);
             [eventremove] HRESULT Changed([in] EventRegistrationToken token);
+            [eventadd] HRESULT Updated([in] Windows.Foundation.EventHandler<INT32>* winrt_impl_revoker, [out, retval] EventRegistrationToken* token);
+            [eventremove] HRESULT Updated([in] EventRegistrationToken token);
         }
     }
 

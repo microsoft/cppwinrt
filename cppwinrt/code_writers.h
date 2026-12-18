@@ -1037,9 +1037,9 @@ namespace cppwinrt
     // An event's auto_revoke overload is a member template, so the revoker class is only instantiated for the events that a
     // program revokes automatically, and so that the same event of two interfaces that a type brings together stays
     // ambiguous, like their other members: overload resolution would prefer an ordinary member to an otherwise equal member
-    // template. Its parameter has the winrt_impl_ prefix, like the generator's other names in the scope of a method's
-    // parameters, so that no parameter name from metadata collides with it. Only the members of a fast ABI class that call
-    // the methods of its base classes declare it as an ordinary member, as they define it.
+    // template. Its template parameter is unnamed, so that no parameter name from metadata collides with it. Only the
+    // members of a fast ABI class that call the methods of its base classes declare it as an ordinary member, as they define
+    // it.
     static void write_consume_declaration_impl(writer& w, MethodDef const& method, bool revoke_template)
     {
         method_signature signature{ method };
@@ -1055,7 +1055,7 @@ namespace cppwinrt
 
         if (is_add_overload(method))
         {
-            auto const template_head = revoke_template ? w.write_temp("template <typename winrt_impl_revoker = %_revoker> ", method_name) : std::string{};
+            auto const template_head = revoke_template ? w.write_temp("template <typename = %_revoker> ", method_name) : std::string{};
 
             auto format = R"(        using %_revoker = impl::event_revoker<%, &impl::abi_t<%>::remove_%>;
         %[[nodiscard]] auto %(auto_revoke_t, %) const;
@@ -1242,9 +1242,9 @@ namespace cppwinrt
 
         if (is_add_overload(method))
         {
-            format = R"(    template <typename D%> template <typename winrt_impl_revoker> auto consume_%<D%>::%(auto_revoke_t, %) const
+            format = R"(    template <typename D%> template <typename> auto consume_%<D%>::%(auto_revoke_t, %) const
     {
-        return impl::make_event_revoker<D, winrt_impl_revoker>(this, %(%));
+        return impl::make_event_revoker<D, %_revoker>(this, %(%));
     }
 )";
 
@@ -1254,6 +1254,7 @@ namespace cppwinrt
                 bind<write_comma_generic_types>(generics),
                 method_name,
                 bind<write_consume_params>(signature),
+                method_name,
                 method_name,
                 bind<write_consume_args>(signature));
         }
@@ -1316,9 +1317,12 @@ namespace cppwinrt
 
         if (is_add_overload(method))
         {
-            format = R"(    %template <typename winrt_impl_revoker> auto direct_%%::%(auto_revoke_t, %) const
+            // The revoker's type is the template parameter, so that its class is only instantiated with this member. The
+            // parameter is named D, which no parameter from metadata can have anyway: every method is also declared in
+            // the consume template consume_X<D>.
+            format = R"(    %template <typename D> auto direct_%%::%(auto_revoke_t, %) const
     {
-        return winrt_impl_revoker{ static_cast<% const&>(*this), %(%) };
+        return D{ static_cast<% const&>(*this), %(%) };
     }
 )";
 
