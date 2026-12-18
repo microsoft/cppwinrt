@@ -992,7 +992,7 @@ records the file and line of its caller (and in Debug builds, the function name)
 `consume_general`, an error from a projected method, or from the query for a required interface, was reported at a
 location in `base.h`, not at the method or in the calling code.
 
-**After.** `base_error.h` adds non-template helpers for the generated code:
+**After.** `base_windows.h` adds non-template helpers for the generated code:
 
 ```cpp
 inline void check_abi(std::int32_t const result)
