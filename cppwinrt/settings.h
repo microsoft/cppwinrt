@@ -25,6 +25,7 @@ namespace cppwinrt
 
         std::set<std::string> include;
         std::set<std::string> exclude;
+        bool filter_types{};
 
         winmd::reader::filter projection_filter;
         winmd::reader::filter component_filter;

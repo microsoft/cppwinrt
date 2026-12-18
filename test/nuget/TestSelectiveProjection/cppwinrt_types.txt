@@ -1,0 +1,6 @@
+Windows.Foundation.Uri
+Windows.Foundation.GuidHelper
+Windows.Storage.Streams.InMemoryRandomAccessStream
+Windows.UI.Composition.CompositionColorBrush
+Windows.UI.Xaml.Interop.TypeName
+Windows.System.ProcessorArchitecture

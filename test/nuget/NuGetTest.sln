@@ -62,6 +62,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "TestModuleConsumerApp", "Te
 		{126E9412-E861-47C6-8684-C8F9BF32C0BD} = {126E9412-E861-47C6-8684-C8F9BF32C0BD}
 	EndProjectSection
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "TestSelectiveProjection", "TestSelectiveProjection\TestSelectiveProjection.vcxproj", "{A8343E1F-E595-4AE7-9B22-9C3EA2378C82}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|ARM64 = Debug|ARM64
@@ -346,6 +348,18 @@ Global
 		{FB7FEAA7-09DE-465C-BA0E-60374D3EFFD9}.Release|x64.Build.0 = Release|x64
 		{FB7FEAA7-09DE-465C-BA0E-60374D3EFFD9}.Release|x86.ActiveCfg = Release|Win32
 		{FB7FEAA7-09DE-465C-BA0E-60374D3EFFD9}.Release|x86.Build.0 = Release|Win32
+		{A8343E1F-E595-4AE7-9B22-9C3EA2378C82}.Debug|ARM64.ActiveCfg = Debug|ARM64
+		{A8343E1F-E595-4AE7-9B22-9C3EA2378C82}.Debug|ARM64.Build.0 = Debug|ARM64
+		{A8343E1F-E595-4AE7-9B22-9C3EA2378C82}.Debug|x64.ActiveCfg = Debug|x64
+		{A8343E1F-E595-4AE7-9B22-9C3EA2378C82}.Debug|x64.Build.0 = Debug|x64
+		{A8343E1F-E595-4AE7-9B22-9C3EA2378C82}.Debug|x86.ActiveCfg = Debug|Win32
+		{A8343E1F-E595-4AE7-9B22-9C3EA2378C82}.Debug|x86.Build.0 = Debug|Win32
+		{A8343E1F-E595-4AE7-9B22-9C3EA2378C82}.Release|ARM64.ActiveCfg = Release|ARM64
+		{A8343E1F-E595-4AE7-9B22-9C3EA2378C82}.Release|ARM64.Build.0 = Release|ARM64
+		{A8343E1F-E595-4AE7-9B22-9C3EA2378C82}.Release|x64.ActiveCfg = Release|x64
+		{A8343E1F-E595-4AE7-9B22-9C3EA2378C82}.Release|x64.Build.0 = Release|x64
+		{A8343E1F-E595-4AE7-9B22-9C3EA2378C82}.Release|x86.ActiveCfg = Release|Win32
+		{A8343E1F-E595-4AE7-9B22-9C3EA2378C82}.Release|x86.Build.0 = Release|Win32
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

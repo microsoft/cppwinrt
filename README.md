@@ -7,6 +7,45 @@ C++/WinRT is an entirely standard C++ language projection for Windows Runtime (W
 * Visual Studio extension: http://aka.ms/cppwinrt/vsix
 * Wikipedia: https://en.wikipedia.org/wiki/C++/WinRT
 
+## Projecting selected types
+
+Place `cppwinrt_types.txt` beside your `.vcxproj` to limit the platform and
+reference projections. List fully qualified type names or namespace prefixes,
+one per line:
+
+```text
+Windows.Foundation.Uri
+Windows.Storage.Streams.InMemoryRandomAccessStream
+```
+
+The projection includes each selected type and the transitive closure of its
+base classes, implemented and required interfaces, factory interfaces, method
+signatures, generic arguments, and struct fields. Other types in the same
+namespace are omitted. Namespace helpers retain the types needed for boxing,
+formatting, coroutines, collections, and XAML support. An empty file selects no
+types. Component implementation templates continue to be generated for the
+project's authored types.
+
+MSBuild tracks the file as a projection input. Editing, adding, or removing it
+reruns projection generation. Set `CppWinRTTypesFile` to use another path.
+Without a type-list file, the complete projection is generated.
+
+From the command line, use:
+
+```console
+cppwinrt.exe -in sdk -include_file cppwinrt_types.txt -out Generated
+```
+
+`-include` and its `-filter` alias accept prefixes directly. `-include_file`
+reads one prefix per line, ignoring blank lines and surrounding whitespace.
+A top-level response file can contain `-include_file "path with spaces.txt"`.
+Include files contain only type prefixes; options and nested response files
+are rejected.
+
+`-exclude` refines the selected roots; dependencies needed by those roots remain
+included. With `-component`, `-include` retains its component-template selection
+behavior.
+
 # Building C++/WinRT
 
 Don't build C++/WinRT yourself - just download the latest version here: https://aka.ms/cppwinrt/nuget
@@ -39,3 +78,12 @@ a dev command prompt at the root of the repo _after_ following the above build i
 This repository uses the [Catch2](https://github.com/catchorg/Catch2) testing framework.
 - From a Visual Studio command line, you should run `build_tests_all.cmd` to build and run the tests. To Debug the tests, you can debug the associated `_build\$(arch)\$(flavor)\<test>.exe` under the debugger of your choice.
 - Optionally, you can install the [Catch2Adapter](https://marketplace.visualstudio.com/items?itemName=JohnnyHendriks.ext01) to run the tests from Visual Studio.
+
+`TestSelectiveProjection` in `test\nuget\NuGetTest.sln` compiles against headers
+generated from its checked-in `cppwinrt_types.txt`. It covers factories, generic
+dependencies, base classes, and namespace helpers through the C++/WinRT MSBuild
+targets. After building the x64 Release `cppwinrt.exe`, run:
+
+```console
+msbuild test\nuget\NuGetTest.sln /t:TestSelectiveProjection /p:Configuration=Release,Platform=x64
+```
