@@ -1483,31 +1483,7 @@ namespace cppwinrt
     {
         type_name type_name(type);
 
-        if (type_name == "Windows.UI.Xaml.Interop.IBindableIterator")
-        {
-            w.write(R"(
-        auto& operator++()
-        {
-            if (!MoveNext())
-            {
-                static_cast<D&>(*this) = nullptr;
-            }
-
-            return static_cast<D&>(*this);
-        }
-
-        auto operator*() const
-        {
-            return Current();
-        }
-
-        void operator++(int)
-        {
-            ++(*this);
-        }
-)");
-        }
-        else if (type_name == "Windows.Storage.Streams.IBuffer")
+        if (type_name == "Windows.Storage.Streams.IBuffer")
         {
             w.write(R"(
         auto data() const
@@ -1527,30 +1503,6 @@ namespace cppwinrt
             std::uint32_t capacity{};
             check_hresult(static_cast<D const&>(*this).template as<IMemoryBufferByteAccess>()->GetBuffer(&data, &capacity));
             return data;
-        }
-)");
-        }
-        else if (type_name == "Windows.Foundation.Collections.IIterator`1")
-        {
-            w.write(R"(
-        auto& operator++()
-        {
-            if (!MoveNext())
-            {
-                static_cast<D&>(*this) = nullptr;
-            }
-
-            return static_cast<D&>(*this);
-        }
-
-        T operator*() const
-        {
-            return Current();
-        }
-
-        void operator++(int)
-        {
-            ++(*this);
         }
 )");
         }
