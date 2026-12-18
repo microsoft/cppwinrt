@@ -774,17 +774,27 @@ Being templates, generic mixins are still compiled only for the element types th
 `First()` otherwise. Since `D` was the type that requires the iterable, the most specific iterator was chosen.
 
 **After.** The mixins don't know `D`, so `begin()` and `end()` are written into every interface, class, and composable
-`XxxT<D>` that requires an iterable (`IIterable<T>` or `IBindableIterable`) other than through its default interface.
-They are member templates whose parameter defaults to that type:
+`XxxT<D>` that requires an iterable (`IIterable<T>` or `IBindableIterable`) other than through its default interface,
+with that type in place of `D`. Their bodies call `GetAt()` or `First()`, which the namespace header defines after the
+type, so they must only be compiled when they're called. In class templates (generic interfaces and `XxxT<D>`), they
+are ordinary members, which are only compiled when called anyway:
 
 ```cpp
 // impl/Windows.Foundation.Collections.1.h, in IVectorView<T>
-template <typename D = IVectorView> auto begin() const { return impl::get_begin_iterator(static_cast<D const&>(*this)); }
-template <typename D = IVectorView> auto end() const { return impl::get_end_iterator(static_cast<D const&>(*this)); }
+auto begin() const { return impl::get_begin_iterator(static_cast<IVectorView const&>(*this)); }
+auto end() const { return impl::get_end_iterator(static_cast<IVectorView const&>(*this)); }
 ```
 
-The template parameter lets the body, which needs the complete type, be written inside the class. A type's own
-`begin()` and `end()` hide those of its bases, so a range-based `for` picks the same iterator as before.
+In other types (runtime classes and non-generic interfaces), they are member templates whose parameter defaults to the
+type, which delays compiling their bodies the same way:
+
+```cpp
+// impl/Windows.Data.Json.2.h, in JsonArray
+template <typename D = JsonArray> auto begin() const { return impl::get_begin_iterator(static_cast<D const&>(*this)); }
+template <typename D = JsonArray> auto end() const { return impl::get_end_iterator(static_cast<D const&>(*this)); }
+```
+
+A type's own `begin()` and `end()` hide those of its bases, so a range-based `for` picks the same iterator as before.
 
 ### Async `get()`, `wait_for()`, and other members cppwinrt adds
 
@@ -1657,7 +1667,9 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
 ## Compatibility
 
 - **Public surface.** Projected interfaces and classes have the same members, conversions, and constructors. Member
-  function pointers to projected methods still work (the methods are not templates).
+  function pointers to projected methods still work (the methods are not templates). `begin()` and `end()` of runtime
+  classes and non-generic interfaces are member templates, so taking their address needs an empty template argument
+  list, as in `&JsonArray::begin<>`.
 - **ABI and layout.** Unchanged: projected objects are one pointer; implementation types keep their size.
 - **Internals.** `impl::consume`, `impl::consume_t`, `impl::require`, `impl::require_one`, `impl::base`,
   `impl::base_one`, `impl::consume_general`, `impl::consume_noexcept`, and `impl::consume_noexcept_remove_overload` are

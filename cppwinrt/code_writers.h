@@ -1338,15 +1338,25 @@ namespace cppwinrt
 
     // begin() and end() choose the iterator from the type that declares them: an index-based fast_iterator over it when it
     // has GetAt, and First() otherwise. A type declares them if it is iterable or lists an iterable in impl::require<>, so
-    // each writer decides with the same condition as for that list. The template parameter only delays compiling their
-    // bodies until they're called: GetAt() and First() are defined in the namespace header, after the type.
-    static void write_iterable_members(writer& w, std::string_view const& self, std::string_view const& param = "D")
+    // each writer decides with the same condition as for that list. Their bodies call GetAt() or First(), which the
+    // namespace header defines after the type, so they must only be compiled when they're called. The members of a class
+    // template are; a type that isn't a template declares them as member templates instead.
+    static void write_iterable_members(writer& w, std::string_view const& self, bool is_template)
     {
-        auto format = R"(        template <typename % = %> auto begin() const { return impl::get_begin_iterator(static_cast<% const&>(*this)); }
-        template <typename % = %> auto end() const { return impl::get_end_iterator(static_cast<% const&>(*this)); }
-)";
+        auto write_member = [&](std::string_view const& name, std::string_view const& helper)
+        {
+            if (is_template)
+            {
+                w.write("        auto %() const { return impl::%(static_cast<% const&>(*this)); }\n", name, helper, self);
+            }
+            else
+            {
+                w.write("        template <typename D = %> auto %() const { return impl::%(static_cast<D const&>(*this)); }\n", self, name, helper);
+            }
+        };
 
-        w.write(format, param, self, param, param, self, param);
+        write_member("begin", "get_begin_iterator");
+        write_member("end", "get_end_iterator");
     }
 
     static void write_consume_extensions(writer& w, TypeDef const& type)
@@ -2263,7 +2273,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         {
             if (is_class_override_require(info) && is_iterable(info.type))
             {
-                write_iterable_members(w, "D", "U");
+                write_iterable_members(w, "D", true);
                 return;
             }
         }
@@ -2497,7 +2507,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
 
         if (iterable)
         {
-            write_iterable_members(w, self);
+            write_iterable_members(w, self, !empty(type.GenericParam()));
         }
     }
 
@@ -3120,7 +3130,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         {
             if (is_class_require(info) && is_iterable(info.type))
             {
-                write_iterable_members(w, type.TypeName());
+                write_iterable_members(w, type.TypeName(), false);
                 return;
             }
         }
@@ -3132,7 +3142,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         {
             if (is_fast_class_require(info) && is_iterable(info.type))
             {
-                write_iterable_members(w, type.TypeName());
+                write_iterable_members(w, type.TypeName(), false);
                 return;
             }
         }

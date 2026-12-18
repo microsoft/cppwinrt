@@ -186,6 +186,13 @@ TEST_CASE("range_for,iterator type")
     static_assert(std::is_same_v<decltype(std::declval<ObjectCollection>().begin()), impl::fast_iterator<ObjectCollection>>);
     static_assert(std::is_same_v<decltype(std::declval<Dictionary>().begin()), IIterator<IKeyValuePair<IInspectable, IInspectable>>>);
 
+    // In class templates (generic interfaces and implementation types), begin() and end() are ordinary members, whose
+    // address can be taken; elsewhere they're member templates, which need an empty template argument list for that
+    static_assert(std::is_member_function_pointer_v<decltype(&IIterable<int32_t>::begin)>);
+    static_assert(std::is_member_function_pointer_v<decltype(&IVector<int32_t>::end)>);
+    static_assert(std::is_member_function_pointer_v<decltype(&ObjectCollection::begin)>);
+    static_assert(std::is_member_function_pointer_v<decltype(&JsonArray::begin<>)>);
+
     JsonArray array;
     array.Append(JsonValue::CreateNumberValue(1));
     array.Append(JsonValue::CreateNumberValue(2));
