@@ -290,6 +290,67 @@ WINRT_EXPORT namespace winrt::impl
     {
         return impl::wait_for(static_cast<Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress> const&>(static_cast<D const&>(*this)), timeout);
     }
+
+    inline auto direct_Windows_Foundation_IAsyncAction::get() const
+    {
+        impl::wait_get(static_cast<Windows::Foundation::IAsyncAction const&>(*this));
+    }
+    inline auto direct_Windows_Foundation_IAsyncAction::get_unchecked() const
+    {
+        impl::wait_get_bypass_sta_check(static_cast<Windows::Foundation::IAsyncAction const&>(*this));
+    }
+    inline auto direct_Windows_Foundation_IAsyncAction::wait_for(Windows::Foundation::TimeSpan const& timeout) const
+    {
+        return impl::wait_for(static_cast<Windows::Foundation::IAsyncAction const&>(*this), timeout);
+    }
+
+    template <typename TResult>
+    auto direct_Windows_Foundation_IAsyncOperation<TResult>::get() const
+    {
+        return impl::wait_get(static_cast<Windows::Foundation::IAsyncOperation<TResult> const&>(*this));
+    }
+    template <typename TResult>
+    auto direct_Windows_Foundation_IAsyncOperation<TResult>::get_unchecked() const
+    {
+        return impl::wait_get_bypass_sta_check(static_cast<Windows::Foundation::IAsyncOperation<TResult> const&>(*this));
+    }
+    template <typename TResult>
+    auto direct_Windows_Foundation_IAsyncOperation<TResult>::wait_for(Windows::Foundation::TimeSpan const& timeout) const
+    {
+        return impl::wait_for(static_cast<Windows::Foundation::IAsyncOperation<TResult> const&>(*this), timeout);
+    }
+
+    template <typename TProgress>
+    auto direct_Windows_Foundation_IAsyncActionWithProgress<TProgress>::get() const
+    {
+        impl::wait_get(static_cast<Windows::Foundation::IAsyncActionWithProgress<TProgress> const&>(*this));
+    }
+    template <typename TProgress>
+    auto direct_Windows_Foundation_IAsyncActionWithProgress<TProgress>::get_unchecked() const
+    {
+        impl::wait_get_bypass_sta_check(static_cast<Windows::Foundation::IAsyncActionWithProgress<TProgress> const&>(*this));
+    }
+    template <typename TProgress>
+    auto direct_Windows_Foundation_IAsyncActionWithProgress<TProgress>::wait_for(Windows::Foundation::TimeSpan const& timeout) const
+    {
+        return impl::wait_for(static_cast<Windows::Foundation::IAsyncActionWithProgress<TProgress> const&>(*this), timeout);
+    }
+
+    template <typename TResult, typename TProgress>
+    auto direct_Windows_Foundation_IAsyncOperationWithProgress<TResult, TProgress>::get() const
+    {
+        return impl::wait_get(static_cast<Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress> const&>(*this));
+    }
+    template <typename TResult, typename TProgress>
+    auto direct_Windows_Foundation_IAsyncOperationWithProgress<TResult, TProgress>::get_unchecked() const
+    {
+        return impl::wait_get_bypass_sta_check(static_cast<Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress> const&>(*this));
+    }
+    template <typename TResult, typename TProgress>
+    auto direct_Windows_Foundation_IAsyncOperationWithProgress<TResult, TProgress>::wait_for(Windows::Foundation::TimeSpan const& timeout) const
+    {
+        return impl::wait_for(static_cast<Windows::Foundation::IAsyncOperationWithProgress<TResult, TProgress> const&>(*this), timeout);
+    }
 }
 
 #ifdef WINRT_IMPL_COROUTINES

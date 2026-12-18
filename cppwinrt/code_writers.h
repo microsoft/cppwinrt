@@ -1034,7 +1034,7 @@ namespace cppwinrt
         }
     }
 
-    static void write_consume_declaration(writer& w, MethodDef const& method)
+    static void write_consume_declaration_impl(writer& w, MethodDef const& method, bool direct)
     {
         method_signature signature{ method };
         auto async_types_guard = w.push_async_types(signature.is_async());
@@ -1049,21 +1049,41 @@ namespace cppwinrt
 
         if (is_add_overload(method))
         {
-            auto format = R"(        using %_revoker = impl::event_revoker<%, &impl::abi_t<%>::remove_%>;
-        [[nodiscard]] auto %(auto_revoke_t, %) const;
-)";
+            w.write("        using %_revoker = impl::event_revoker<%, &impl::abi_t<%>::remove_%>;\n",
+                method_name,
+                type,
+                type,
+                method_name);
 
-            w.write(format,
-                method_name,
-                type,
-                type,
-                method_name,
-                method_name,
-                bind<write_consume_params>(signature));
+            if (direct)
+            {
+                // A member template, so the revoker class is only instantiated for the events that a program revokes
+                // automatically
+                w.write("        template <typename R = %_revoker> [[nodiscard]] auto %(auto_revoke_t, %) const;\n",
+                    method_name,
+                    method_name,
+                    bind<write_consume_params>(signature));
+            }
+            else
+            {
+                w.write("        [[nodiscard]] auto %(auto_revoke_t, %) const;\n",
+                    method_name,
+                    bind<write_consume_params>(signature));
+            }
         }
     }
 
-    static void write_fast_consume_declarations(writer& w, TypeDef const& default_interface)
+    static void write_consume_declaration(writer& w, MethodDef const& method)
+    {
+        write_consume_declaration_impl(w, method, false);
+    }
+
+    static void write_direct_declaration(writer& w, MethodDef const& method)
+    {
+        write_consume_declaration_impl(w, method, true);
+    }
+
+    static void write_fast_consume_declarations_impl(writer& w, TypeDef const& default_interface, bool direct)
     {
         auto pair = settings.fastabi_cache.find(default_interface);
 
@@ -1084,8 +1104,25 @@ namespace cppwinrt
                 break;
             }
 
-            w.write_each<write_consume_declaration>(info.type.MethodList());
+            if (direct)
+            {
+                w.write_each<write_direct_declaration>(info.type.MethodList());
+            }
+            else
+            {
+                w.write_each<write_consume_declaration>(info.type.MethodList());
+            }
         }
+    }
+
+    static void write_fast_consume_declarations(writer& w, TypeDef const& default_interface)
+    {
+        write_fast_consume_declarations_impl(w, default_interface, false);
+    }
+
+    static void write_fast_direct_declarations(writer& w, TypeDef const& default_interface)
+    {
+        write_fast_consume_declarations_impl(w, default_interface, true);
     }
 
     static void write_consume_return_type(writer& w, method_signature const& signature, bool delegate_types)
@@ -1241,6 +1278,80 @@ namespace cppwinrt
         }
     }
 
+    // The methods of direct_X call X's ABI through the interface pointer at the object's address, since only X derives
+    // from direct_X
+    static void write_direct_definition(writer& w, TypeDef const& type, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name)
+    {
+        auto method_name = get_name(method);
+        method_signature signature{ method };
+        auto async_types_guard = w.push_async_types(signature.is_async());
+        auto const generic = !empty(generics);
+        auto const template_head = generic ? w.write_temp("template <%> ", bind<write_generic_typenames>(generics)) : std::string{};
+        auto const template_args = generic ? w.write_temp("<%>", bind_list(", ", generics)) : std::string{};
+
+        std::string_view format;
+
+        if (is_noexcept(method))
+        {
+            if (is_remove_overload(method))
+            {
+                // we intentionally ignore errors when unregistering event handlers to be consistent with event_revoker
+                format = R"(    %auto direct_%%::%(%) const noexcept
+    {%
+        (*(abi_t<%>**)this)->%(%);%
+    }
+)";
+            }
+            else
+            {
+                format = R"(    %auto direct_%%::%(%) const noexcept
+    {%
+        WINRT_VERIFY_(0, (*(abi_t<%>**)this)->%(%));%
+    }
+)";
+            }
+        }
+        else
+        {
+            format = R"(    %auto direct_%%::%(%) const
+    {%
+        check_abi((*(abi_t<%>**)this)->%(%));%
+    }
+)";
+        }
+
+        w.write(format,
+            generic ? template_head : std::string{ "inline " },
+            type_impl_name,
+            template_args,
+            method_name,
+            bind<write_consume_params>(signature),
+            bind<write_consume_return_type>(signature, false),
+            type,
+            get_abi_name(method),
+            bind<write_abi_args>(signature, false),
+            bind<write_consume_return_statement>(signature));
+
+        if (is_add_overload(method))
+        {
+            format = R"(    %template <typename R> auto direct_%%::%(auto_revoke_t, %) const
+    {
+        return R{ static_cast<% const&>(*this), %(%) };
+    }
+)";
+
+            w.write(format,
+                template_head,
+                type_impl_name,
+                template_args,
+                method_name,
+                bind<write_consume_params>(signature),
+                type,
+                method_name,
+                bind<write_consume_args>(signature));
+        }
+    }
+
     static void write_consume_fast_base_definition(writer& w, MethodDef const& method, TypeDef const& class_type, TypeDef const& base_type)
     {
         auto method_name = get_name(method);
@@ -1297,6 +1408,7 @@ namespace cppwinrt
         for (auto&& method : type.MethodList())
         {
             write_consume_definition(w, type, method, generics, type_impl_name);
+            write_direct_definition(w, type, method, generics, type_impl_name);
         }
 
         if (!settings.fastabi)
@@ -1326,6 +1438,7 @@ namespace cppwinrt
             for (auto&& method : info.type.MethodList())
             {
                 write_consume_definition(w, type, method, generics, type_impl_name);
+                write_direct_definition(w, type, method, generics, type_impl_name);
             }
         }
     }
@@ -1550,6 +1663,152 @@ namespace cppwinrt
         }
     }
 
+    // The members that cppwinrt adds to particular interfaces, as members of direct_X, which only the interface itself
+    // derives from, so they use the interface pointer at the object's address
+    static void write_direct_extensions(writer& w, TypeDef const& type)
+    {
+        type_name type_name(type);
+
+        if (type_name == "Windows.UI.Xaml.Interop.IBindableIterator")
+        {
+            // defined in base_xaml_typename.h, where IBindableIterator is complete
+            w.write(R"(
+        auto& operator++();
+        auto operator*() const;
+        auto operator++(int);
+)");
+        }
+        else if (type_name == "Windows.Storage.Streams.IBuffer")
+        {
+            w.write(R"(
+        auto data() const
+        {
+            std::uint8_t* data{};
+            reinterpret_cast<Windows::Foundation::IUnknown const&>(*this).as<IBufferByteAccess>()->Buffer(&data);
+            return data;
+        }
+)");
+        }
+        else if (type_name == "Windows.Foundation.IMemoryBufferReference")
+        {
+            w.write(R"(
+        auto data() const
+        {
+            std::uint8_t* data{};
+            std::uint32_t capacity{};
+            check_hresult(reinterpret_cast<Windows::Foundation::IUnknown const&>(*this).as<IMemoryBufferByteAccess>()->GetBuffer(&data, &capacity));
+            return data;
+        }
+)");
+        }
+        else if (type_name == "Windows.Foundation.Collections.IIterator`1")
+        {
+            w.write(R"(
+        auto& operator++()
+        {
+            if (!MoveNext())
+            {
+                static_cast<Windows::Foundation::Collections::IIterator<T>&>(*this) = nullptr;
+            }
+
+            return static_cast<Windows::Foundation::Collections::IIterator<T>&>(*this);
+        }
+
+        T operator*() const
+        {
+            return Current();
+        }
+
+        void operator++(int)
+        {
+            ++(*this);
+        }
+)");
+        }
+        else if (type_name == "Windows.Foundation.Collections.IKeyValuePair`2")
+        {
+            w.write(R"(
+        bool operator==(Windows::Foundation::Collections::IKeyValuePair<K, V> const& other) const
+        {
+            return Key() == other.Key() && Value() == other.Value();
+        }
+
+        bool operator!=(Windows::Foundation::Collections::IKeyValuePair<K, V> const& other) const
+        {
+            return !(*this == other);
+        }
+)");
+        }
+        else if (type_name == "Windows.Foundation.Collections.IMapView`2")
+        {
+            w.write(R"(
+        auto TryLookup(param_type<K> const& key) const
+        {
+            if constexpr (std::is_base_of_v<Windows::Foundation::IUnknown, V>)
+            {
+                V result{ nullptr };
+                impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMapView<K, V>>**)this)->Lookup(get_abi(key), put_abi(result)));
+                return result;
+            }
+            else
+            {
+                std::optional<V> result;
+                V value{ empty_value<V>() };
+
+                if (0 == impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMapView<K, V>>**)this)->Lookup(get_abi(key), put_abi(value))))
+                {
+                    result = std::move(value);
+                }
+
+                return result;
+            }
+        }
+)");
+        }
+        else if (type_name == "Windows.Foundation.Collections.IMap`2")
+        {
+            w.write(R"(
+        auto TryLookup(param_type<K> const& key) const
+        {
+            if constexpr (std::is_base_of_v<Windows::Foundation::IUnknown, V>)
+            {
+                V result{ nullptr };
+                impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMap<K, V>>**)this)->Lookup(get_abi(key), put_abi(result)));
+                return result;
+            }
+            else
+            {
+                std::optional<V> result;
+                V value{ empty_value<V>() };
+
+                if (0 == impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMap<K, V>>**)this)->Lookup(get_abi(key), put_abi(value))))
+                {
+                    result = std::move(value);
+                }
+
+                return result;
+            }
+        }
+
+        auto TryRemove(param_type<K> const& key) const
+        {
+            return 0 == impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMap<K, V>>**)this)->Remove(get_abi(key)));
+        }
+)");
+        }
+        else if (type_name == "Windows.Foundation.IAsyncAction" || type_name == "Windows.Foundation.IAsyncOperation`1" ||
+            type_name == "Windows.Foundation.IAsyncActionWithProgress`1" || type_name == "Windows.Foundation.IAsyncOperationWithProgress`2")
+        {
+            // defined in base_coroutine_foundation.h
+            w.write(R"(        auto get() const;
+        // Synchronously waits without asserting that the calling thread is not an STA.
+        // Use only when the STA is not presenting UI and blocking is known to be safe.
+        auto get_unchecked() const;
+        auto wait_for(Windows::Foundation::TimeSpan const& timeout) const;
+)");
+        }
+    }
+
     static void write_interface_extensions(writer& w, TypeDef const& type)
     {
         type_name type_name(type);
@@ -1627,6 +1886,9 @@ namespace cppwinrt
     {
         template <typename D> using type = consume_%<D>;
     };
+    struct direct_%
+    {
+%%%    };
 )";
 
 
@@ -1636,7 +1898,11 @@ namespace cppwinrt
                 bind<write_fast_consume_declarations>(type),
                 bind<write_consume_extensions>(type),
                 type,
-                impl_name);
+                impl_name,
+                impl_name,
+                bind_each<write_direct_declaration>(type.MethodList()),
+                bind<write_fast_direct_declarations>(type),
+                bind<write_direct_extensions>(type));
         }
         else
         {
@@ -1648,6 +1914,10 @@ namespace cppwinrt
     {
         template <typename D> using type = consume_%<D, %>;
     };
+    template <%>
+    struct direct_%
+    {
+%%%    };
 )";
 
 
@@ -1660,7 +1930,12 @@ namespace cppwinrt
                 bind<write_generic_typenames>(generics),
                 type,
                 impl_name,
-                bind_list(", ", generics));
+                bind_list(", ", generics),
+                bind<write_generic_typenames>(generics),
+                impl_name,
+                bind_each<write_direct_declaration>(type.MethodList()),
+                bind<write_fast_direct_declarations>(type),
+                bind<write_direct_extensions>(type));
         }
     }
 
@@ -2533,6 +2808,11 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
             }
         }
 
+        auto generics = type.GenericParam();
+        auto const self = empty(generics)
+            ? std::string{ "direct_" } + get_impl_name(type.TypeNamespace(), type_name)
+            : w.write_temp("direct_%<%>", get_impl_name(type.TypeNamespace(), remove_tick(type_name)), bind_list(", ", generics));
+
         for (auto&& [method_name, interfaces] : method_usage)
         {
             if (interfaces.size() <= 1)
@@ -2542,10 +2822,19 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
 
             for (auto&& interface_name : interfaces)
             {
-                w.write("        using impl::consume_t<%, %>::%;\n",
-                    type_name,
-                    interface_name,
-                    method_name);
+                if (interface_name == type_name)
+                {
+                    w.write("        using impl::%::%;\n",
+                        self,
+                        method_name);
+                }
+                else
+                {
+                    w.write("        using impl::consume_t<%, %>::%;\n",
+                        type_name,
+                        interface_name,
+                        method_name);
+                }
             }
         }
     }
@@ -2614,7 +2903,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         {
             auto format = R"(    struct WINRT_IMPL_EMPTY_BASES % :
         winrt::Windows::Foundation::IInspectable,
-        impl::consume_t<%>%
+        impl::direct_%%
     {
         %(std::nullptr_t = nullptr) noexcept {}
         %(void* ptr, take_ownership_from_abi_t) noexcept : winrt::Windows::Foundation::IInspectable(ptr, take_ownership_from_abi) {}
@@ -2623,7 +2912,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
 
             w.write(format,
                 type_name,
-                type_name,
+                get_impl_name(type.TypeNamespace(), type_name),
                 bind<write_interface_requires>(type),
                 type_name,
                 type_name,
@@ -2638,7 +2927,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
             auto format = R"(    template <%>
     struct WINRT_IMPL_EMPTY_BASES % :
         winrt::Windows::Foundation::IInspectable,
-        impl::consume_t<%>%
+        impl::direct_%<%>%
     {%
         %(std::nullptr_t = nullptr) noexcept {}
         %(void* ptr, take_ownership_from_abi_t) noexcept : winrt::Windows::Foundation::IInspectable(ptr, take_ownership_from_abi) {}
@@ -2648,7 +2937,8 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
             w.write(format,
                 bind<write_generic_typenames>(generics),
                 type_name,
-                type,
+                get_impl_name(type.TypeNamespace(), type_name),
+                bind_list(", ", generics),
                 bind<write_interface_requires>(type),
                 bind<write_generic_asserts>(generics),
                 type_name,

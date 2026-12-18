@@ -1669,10 +1669,10 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
 ## Compatibility
 
 - **Public surface.** Projected interfaces and classes have the same members, conversions, and constructors. Member
-  function pointers to projected methods still work (the methods are not templates). `begin()` and `end()` of runtime
-  classes and non-generic interfaces are member templates, so taking their address needs an empty template argument
-  list, as in `&JsonArray::begin<>`. The implementation type of a composable iterable class named `begin` or `end`
-  doesn't get the member of that name.
+  function pointers to projected methods still work (the methods are not templates, except the `auto_revoke`
+  overloads). `begin()` and `end()` of runtime classes and non-generic interfaces are member templates, so taking their
+  address needs an empty template argument list, as in `&JsonArray::begin<>`. The implementation type of a composable
+  iterable class named `begin` or `end` doesn't get the member of that name.
 - **ABI and layout.** Unchanged: projected objects are one pointer; implementation types keep their size.
 - **Internals.** `impl::consume`, `impl::consume_t`, `impl::require`, `impl::require_one`, `impl::base`,
   `impl::base_one`, `impl::consume_general`, `impl::consume_noexcept`, and `impl::consume_noexcept_remove_overload` are
