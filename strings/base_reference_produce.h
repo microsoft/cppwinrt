@@ -56,6 +56,18 @@ WINRT_EXPORT namespace winrt::impl
     inline constexpr bool is_numeric_scalar_v =
         (std::is_arithmetic_v<U> && !std::is_same_v<U, bool> && !std::is_same_v<U, char16_t>) || std::is_enum_v<U>;
 
+    template <typename T, bool = std::is_enum_v<T>>
+    struct numeric_cast_type
+    {
+        using type = T;
+    };
+
+    template <typename T>
+    struct numeric_cast_type<T, true>
+    {
+        using type = std::underlying_type_t<T>;
+    };
+
     template <typename Derived, typename T, typename Interface, bool IsArray>
     struct reference_producer : implements<Derived, Interface, Windows::Foundation::IPropertyValue,
         std::conditional_t<is_stock_reference_v<T>, non_agile, marker>>
@@ -185,6 +197,94 @@ WINRT_EXPORT namespace winrt::impl
             else { return nullptr; }
         }
 
+        template <typename To, typename From>
+        static To checked_numeric_cast(From value)
+        {
+            using target_type = typename numeric_cast_type<To>::type;
+            using source_type = typename numeric_cast_type<From>::type;
+            auto const source = static_cast<source_type>(value);
+
+            if constexpr (std::is_integral_v<target_type> && std::is_floating_point_v<source_type>)
+            {
+                if (!std::isfinite(source))
+                {
+                    throw hresult_out_of_bounds();
+                }
+
+                auto const converted = static_cast<long double>(source);
+                auto const upper_bound = std::ldexp(1.0L, std::numeric_limits<target_type>::digits);
+                auto const max = static_cast<long double>((std::numeric_limits<target_type>::max)());
+
+                if constexpr (std::is_signed_v<target_type>)
+                {
+                    if (converted < static_cast<long double>(std::numeric_limits<target_type>::lowest()))
+                    {
+                        throw hresult_out_of_bounds();
+                    }
+                }
+                else if (converted < 0)
+                {
+                    throw hresult_out_of_bounds();
+                }
+
+                if ((max == upper_bound && converted >= upper_bound) ||
+                    (max != upper_bound && converted > max))
+                {
+                    throw hresult_out_of_bounds();
+                }
+            }
+            else if constexpr (std::is_integral_v<target_type> && std::is_integral_v<source_type>)
+            {
+                if constexpr (std::is_signed_v<target_type> == std::is_signed_v<source_type>)
+                {
+                    if constexpr (std::numeric_limits<target_type>::digits < std::numeric_limits<source_type>::digits)
+                    {
+                        if (source < static_cast<source_type>(std::numeric_limits<target_type>::lowest()) ||
+                            source > static_cast<source_type>((std::numeric_limits<target_type>::max)()))
+                        {
+                            throw hresult_out_of_bounds();
+                        }
+                    }
+                }
+                else if constexpr (std::is_signed_v<source_type>)
+                {
+                    if (source < 0)
+                    {
+                        throw hresult_out_of_bounds();
+                    }
+
+                    using unsigned_source = std::make_unsigned_t<source_type>;
+                    if constexpr (std::numeric_limits<target_type>::digits < std::numeric_limits<unsigned_source>::digits)
+                    {
+                        if (static_cast<unsigned_source>(source) >
+                            static_cast<unsigned_source>((std::numeric_limits<target_type>::max)()))
+                        {
+                            throw hresult_out_of_bounds();
+                        }
+                    }
+                }
+                else if constexpr (std::numeric_limits<target_type>::digits < std::numeric_limits<source_type>::digits)
+                {
+                    if (source > static_cast<source_type>((std::numeric_limits<target_type>::max)()))
+                    {
+                        throw hresult_out_of_bounds();
+                    }
+                }
+            }
+            else if constexpr (std::is_arithmetic_v<target_type> && std::is_arithmetic_v<source_type>)
+            {
+                auto const converted = static_cast<long double>(source);
+                if (std::isfinite(converted) &&
+                    (converted < static_cast<long double>(std::numeric_limits<target_type>::lowest()) ||
+                        converted > static_cast<long double>((std::numeric_limits<target_type>::max)())))
+                {
+                    throw hresult_out_of_bounds();
+                }
+            }
+
+            return static_cast<To>(source);
+        }
+
         template <typename To>
         To get_as() const
         {
@@ -194,7 +294,7 @@ WINRT_EXPORT namespace winrt::impl
             }
             else if constexpr (is_numeric_scalar_v<To> && is_numeric_scalar_v<T>)
             {
-                return static_cast<To>(m_value);
+                return checked_numeric_cast<To>(m_value);
             }
             else
             {
