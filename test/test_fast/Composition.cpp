@@ -18,6 +18,10 @@ TEST_CASE("Composition")
     SpriteVisual v1 = compositor.CreateSpriteVisual();
     SpriteVisual v2 = compositor.CreateSpriteVisual();
 
+    auto revoker = v1.Changed(winrt::auto_revoke,
+        [](winrt::Windows::Foundation::IInspectable const&, winrt::Windows::Foundation::IInspectable const&) {});
+    (void)revoker;
+
     // Under the slowabi, this needs a QI for ICompositionObject.
     REQUIRE(v1.Compositor() == compositor);
 
