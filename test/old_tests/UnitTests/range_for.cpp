@@ -19,9 +19,7 @@ TEST_CASE("range_for,IIterable")
         result.push_back(i);
     }
 
-    REQUIRE(result[0] == 1);
-    REQUIRE(result[1] == 2);
-    REQUIRE(result[2] == 3);
+    REQUIRE(result == std::vector<int>({ 1, 2, 3 }));
 }
 
 TEST_CASE("range_for,IVector")
@@ -34,9 +32,7 @@ TEST_CASE("range_for,IVector")
         result.push_back(i);
     }
 
-    REQUIRE(result[0] == 1);
-    REQUIRE(result[1] == 2);
-    REQUIRE(result[2] == 3);
+    REQUIRE(result == std::vector<int>({ 1, 2, 3 }));
 }
 
 TEST_CASE("range_for,IVectorView")
@@ -49,9 +45,7 @@ TEST_CASE("range_for,IVectorView")
         result.push_back(i);
     }
 
-    REQUIRE(result[0] == 1);
-    REQUIRE(result[1] == 2);
-    REQUIRE(result[2] == 3);
+    REQUIRE(result == std::vector<int>({ 1, 2, 3 }));
 }
 
 TEST_CASE("range_for,IIterable,IKeyValuePair")
