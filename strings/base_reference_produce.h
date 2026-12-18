@@ -274,8 +274,9 @@ WINRT_EXPORT namespace winrt::impl
             else if constexpr (std::is_arithmetic_v<target_type> && std::is_arithmetic_v<source_type>)
             {
                 auto const converted = static_cast<long double>(source);
-                if (converted < static_cast<long double>(std::numeric_limits<target_type>::lowest()) ||
-                    converted > static_cast<long double>((std::numeric_limits<target_type>::max)()))
+                if (std::isfinite(converted) &&
+                    (converted < static_cast<long double>(std::numeric_limits<target_type>::lowest()) ||
+                        converted > static_cast<long double>((std::numeric_limits<target_type>::max)())))
                 {
                     throw hresult_out_of_bounds();
                 }
