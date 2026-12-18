@@ -370,8 +370,25 @@ namespace test_component
         }
     }
 
+    namespace CollisionsOther
+    {
+        interface IOtherClose
+        {
+            void Close();
+        }
+
+        interface IOtherClose2
+        {
+            void Close();
+        }
+    }
+
     // Interfaces with members of the same name and parameters as members of an interface they require: IMoreEvents has an
-    // event like that of IEvents, and IClose a method like that of IClosable, from another namespace
+    // event like that of IEvents, and IClose and ICloser a method like that of IClosable and IOtherClose, from other
+    // namespaces. And classes with members of the same name and parameters from several interfaces: EventSource has a
+    // Changed event from its default interface and from IOtherEvents, and Closer has Close() from its default interface
+    // ICloser (which also has that of IOtherClose), from IAnotherClose, of this namespace, and from IOtherClose2, of the
+    // other namespace.
     namespace Collisions
     {
         interface IEvents
@@ -388,6 +405,41 @@ namespace test_component
         {
             void Close();
         }
+
+        interface IOtherEvents
+        {
+            event Windows.Foundation.EventHandler<Int32> Changed;
+        }
+
+        interface IAnotherClose
+        {
+            void Close();
+        }
+
+        interface ICloser requires test_component.CollisionsOther.IOtherClose
+        {
+            void Close();
+        }
+
+        // MIDL warns (MIDL4066) that it qualifies the names of the colliding members of these classes in their metadata
+        midl_pragma warning(disable: 4066)
+
+        [version(1)]
+        runtimeclass EventSource
+        {
+            [default] interface IEvents;
+            interface IOtherEvents;
+        }
+
+        [version(1)]
+        runtimeclass Closer
+        {
+            [default] interface ICloser;
+            interface IAnotherClose;
+            interface test_component.CollisionsOther.IOtherClose2;
+        }
+
+        midl_pragma warning(default: 4066)
     }
 
     [exclusiveto(test_component.OverloadClass)]

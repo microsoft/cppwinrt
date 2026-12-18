@@ -613,7 +613,7 @@ mixins, and the same call is rejected the same way:
 
 ```cpp
     using impl::require_Windows_UI_Xaml_IFrameworkElement::Style;
-    using IMapControl::Style;
+    using impl::direct_Windows_UI_Xaml_Controls_Maps_IMapControl::Style;
 ```
 
 ```
@@ -646,10 +646,13 @@ header has been included: `require_Windows_UI_Xaml_IFrameworkElement::Style()` u
 defined, because `Windows.UI.Xaml.h` is included first as a parent namespace (or imported as a module), and
 `IMapControl::Style()` never is, because a namespace's definitions follow its `.1.h` and `.2.h`. So cppwinrt lists the
 members of a header's own namespace last (first in `XxxT<D>`, which follows that namespace's definitions), and an
-undeduced member never precedes a deduced one with the same signature. A collision between members of two other
-namespaces could still depend on include order, but none exists in the Windows SDK, the OS metadata, or WinUI 2.8.
-Declaring the mixins' methods with their return types would make the order irrelevant, but `auto` makes calling a
-method whose namespace header isn't included a compile error rather than a link error.
+undeduced member never precedes a deduced one with the same signature. For that, a class's using-declarations name the
+mixins that declare the members, `direct_X` and the `require_Y` of each interface that the default interface `X`
+requires, rather than `X`, whose using-declaration would bring in all of them, in an order that the class can't choose.
+A collision between members of two other namespaces could still depend on include order, but none exists in the Windows
+SDK, the OS metadata, or WinUI 2.8. Declaring the mixins' methods with their return types would make the order
+irrelevant, but `auto` makes calling a method whose namespace header isn't included a compile error rather than a link
+error.
 
 ### Events and `auto_revoke`
 

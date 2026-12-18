@@ -14,6 +14,7 @@ list(FILTER TEST_SRCS EXCLUDE REGEX "/(main|pch)\\.cpp")
 # use.
 list(APPEND BROKEN_TESTS
     agility
+    class_collisions
     delegates
     enum
     event_deferral

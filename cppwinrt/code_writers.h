@@ -2962,51 +2962,55 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         auto type_name = type.TypeName();
         auto default_interface = get_default_interface(type);
         auto default_interface_name = w.write_temp("%", default_interface);
-        std::map<std::string_view, std::set<std::string>> method_usage;
+
+        // A name that the class gets from more than one interface needs a using-declaration for each base that declares it.
+        // The default interface X counts as one interface, since it merges the members of the interfaces it requires itself,
+        // but the using-declarations name the mixins that declare those members, direct_X and the require_Y of each interface
+        // Y that X requires, so that they can be ordered as in write_interface_usings: members whose return types may already
+        // be deduced first, which are those of the mixins of other namespaces' interfaces. The class gets the members of its
+        // other interfaces from consume templates, which aren't deduced before the class is defined, so they are listed with
+        // the members of this namespace's interfaces.
+        struct member_usage
+        {
+            std::set<std::string> interfaces;
+            std::set<std::pair<bool, std::string>> bases;
+        };
+
+        std::map<std::string_view, member_usage> method_usage;
 
         for (auto&& [interface_name, info] : get_interfaces(w, type))
         {
-            if (!info.is_protected && !info.overridable)
-            {
-                if (info.defaulted && !info.base)
-                {
-                    for (auto&& method : info.type.MethodList())
-                    {
-                        method_usage[get_name(method)].insert(default_interface_name);
-                    }
-                }
-                else
-                {
-                    for (auto&& method : info.type.MethodList())
-                    {
-                        method_usage[get_name(method)].insert(interface_name);
-                    }
-                }
-            }
-        }
-
-        for (auto&& [method_name, interfaces] : method_usage)
-        {
-            if (interfaces.size() <= 1)
+            if (info.is_protected || info.overridable)
             {
                 continue;
             }
 
-            for (auto&& interface_name : interfaces)
+            auto const through_default = info.defaulted && !info.base;
+            auto const base = through_default
+                ? get_consume_name(interface_name == default_interface_name ? "direct_" : "require_", interface_name)
+                : w.write_temp("consume_t<%, %>", type_name, interface_name);
+            auto const never_deduced = !through_default || info.type.TypeNamespace() == w.type_namespace;
+
+            for (auto&& method : info.type.MethodList())
             {
-                if (default_interface_name == interface_name)
-                {
-                    w.write("        using %::%;\n",
-                        interface_name,
-                        method_name);
-                }
-                else
-                {
-                    w.write("        using impl::consume_t<%, %>::%;\n",
-                        type_name,
-                        interface_name,
-                        method_name);
-                }
+                auto& usage = method_usage[get_name(method)];
+                usage.interfaces.insert(through_default ? default_interface_name : interface_name);
+                usage.bases.insert({ never_deduced, base });
+            }
+        }
+
+        for (auto&& [method_name, usage] : method_usage)
+        {
+            if (usage.interfaces.size() <= 1)
+            {
+                continue;
+            }
+
+            for (auto&& [never_deduced, base] : usage.bases)
+            {
+                w.write("        using impl::%::%;\n",
+                    base,
+                    method_name);
             }
         }
     }
