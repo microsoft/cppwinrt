@@ -18,6 +18,10 @@ TEST_CASE("Composition")
     SpriteVisual v1 = compositor.CreateSpriteVisual();
     SpriteVisual v2 = compositor.CreateSpriteVisual();
 
+    auto revoker = v1.Changed(winrt::auto_revoke,
+        [](winrt::Windows::Foundation::IInspectable const&, winrt::Windows::Foundation::IInspectable const&) {});
+    (void)revoker;
+
     // Under the slowabi, this needs a QI for ICompositionObject.
     REQUIRE(v1.Compositor() == compositor);
 
@@ -44,8 +48,9 @@ TEST_CASE("Composition")
 
     auto info = winrt::impl::get_diagnostics_info().get();
 
-    // Only the agility check of the cached activation factory and the non exclusive interface need a QI.
-    REQUIRE(info.queries.size() == 2);
+    // The revoker obtains a weak reference; the cached factory and non exclusive interface also need QIs.
+    REQUIRE(info.queries.size() == 3);
     REQUIRE(info.queries[L"IAgileObject"] == 1);
+    REQUIRE(info.queries[winrt::name_of<winrt::impl::IWeakReferenceSource>()] == 1);
     REQUIRE(info.queries[winrt::name_of<winrt::Windows::Foundation::IClosable>()] == 1);
 }

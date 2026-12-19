@@ -144,6 +144,7 @@ namespace test_component_fast
         interface ICompositionObject
         {
             [noexcept2] Compositor Compositor();
+            event Windows.Foundation.EventHandler<Object> Changed;
         }
 
         [contract(test_component_fast.Composition.FastContract, 3.0)]

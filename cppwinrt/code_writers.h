@@ -1266,7 +1266,7 @@ namespace cppwinrt
         {
             format = R"(    inline auto %::%(auto_revoke_t, %) const
     {
-        return impl::make_event_revoker<D, %_revoker>(this, %(%));
+        return impl::make_event_revoker<%, %_revoker>(this, %(%));
     }
 )";
 
@@ -1274,6 +1274,7 @@ namespace cppwinrt
                 class_type.TypeName(),
                 method_name,
                 bind<write_consume_params>(signature),
+                class_type.TypeName(),
                 method_name,
                 method_name,
                 bind<write_consume_args>(signature));
