@@ -1605,13 +1605,13 @@ namespace cppwinrt
         return name == "Windows.Foundation.Collections.IIterable`1" || name == "Windows.UI.Xaml.Interop.IBindableIterable";
     }
 
-    // begin() and end() choose the iterator from the type that declares them: an index-based fast_iterator over it when it
-    // has GetAt, and First() otherwise. A type declares them if it is iterable or lists a required iterable, so
-    // each writer decides with the same condition as for that list. Their bodies call GetAt() or First(), which the
-    // namespace header defines after the type, so they must only be compiled when they're called. The members of a class
-    // template are; a type that isn't a template declares them as member templates instead. A type doesn't declare the one
-    // that has the name of its class: a class can't have such a member, and in XxxT<D>, it would hide the class from the
-    // constructors.
+    // begin() and end() choose the iterator from the type that declares them: an index-based fast_iterator over it when
+    // it has GetAt, and First() otherwise. A type declares them if it is iterable or lists a required iterable, so each
+    // writer decides with the same condition as for that list, except for a fast ABI class (see
+    // write_fast_class_iterable). Their bodies call GetAt() or First(), which the namespace header defines after the
+    // type, so they must only be compiled when they're called. The members of a class template are; a type that isn't a
+    // template declares them as member templates instead. A type doesn't declare the one that has the name of its
+    // class: a class can't have such a member, and in XxxT<D>, it would hide the class from the constructors.
     static void write_iterable_members(writer& w, std::string_view const& self, std::string_view const& class_name, bool is_template)
     {
         auto write_member = [&](std::string_view const& name, std::string_view const& helper)
@@ -3616,9 +3616,12 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
 
     static void write_fast_class_iterable(writer& w, TypeDef const& type)
     {
+        // Unlike its list of required interfaces, this includes the iterables that a fast ABI class reaches through its
+        // default interface, as it did when the class listed those: the class's begin() and end() choose the iterator from
+        // the class, which can have GetAt from another interface than its default interface.
         for (auto&& [interface_name, info] : get_interfaces(w, type))
         {
-            if (is_fast_class_require(info) && is_iterable(info.type))
+            if (!info.exclusive && is_iterable(info.type))
             {
                 write_iterable_members(w, type.TypeName(), type.TypeName(), false);
                 return;

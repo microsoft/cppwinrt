@@ -481,6 +481,23 @@ namespace test_component
         {
             [default] interface IFastCloser;
         }
+
+        // A fast ABI class whose default interface requires an iterable, and which implements a vector too
+        [contract(FastContract, 1)]
+        [exclusiveto(FastIterable)]
+        [uuid(4A2FBA49-58B0-4C60-BAE5-9ECBAD842A19)]
+        interface IFastIterable requires Windows.Foundation.Collections.IIterable<Int32>
+        {
+            Int32 Value{ get; };
+        }
+
+        [contract(FastContract, 1)]
+        [fastabi2(FastContract, 1)]
+        runtimeclass FastIterable
+        {
+            [default] interface IFastIterable;
+            interface Windows.Foundation.Collections.IVector<Int32>;
+        }
     }
 
     [exclusiveto(test_component.OverloadClass)]
