@@ -1107,10 +1107,17 @@ namespace cppwinrt
         return !has_attribute(impl, "Windows.Foundation.Metadata", "OverridableAttribute");
     }
 
-    // An interface that its class implements as an overridable interface gets an impl::overrides_X mixin, whose methods
-    // call those of the composed object, as the default implementations for composable implementation types
+    // An interface gets an impl::overrides_X mixin, whose methods call those of the composed object, as the default
+    // implementations for composable implementation types, if a class implements it as an overridable interface: if it's
+    // exclusive to a class that implements it as overridable, or if a class's overridable interface requires it, which
+    // makes it overridable too (see build_overridable_required_interfaces)
     static bool has_overrides_mixin(TypeDef const& type)
     {
+        if (settings.overridable_required_interfaces.count({ type.TypeNamespace(), type.TypeName() }) != 0)
+        {
+            return true;
+        }
+
         auto const attribute = get_attribute(type, "Windows.Foundation.Metadata", "ExclusiveToAttribute");
 
         if (!attribute)
@@ -2134,11 +2141,13 @@ namespace cppwinrt
         }
 
         // An overridable interface is never generic, and overrides_X only declares X's own methods: X is never a fast ABI
-        // class's default interface, and cppwinrt adds no members to it
+        // class's default interface, and cppwinrt adds no members to it. Like IXxxOverridesT<D>, which it replaces as a base
+        // of the implementation types, it names the interface, as in BaseT<D>::IBaseOverrides.
         if (has_overrides_mixin(type))
         {
             auto format = R"(    struct overrides_%
     {
+        using % = %;
 %    private:
         % winrt_impl_as() const;
     };
@@ -2146,6 +2155,8 @@ namespace cppwinrt
 
             w.write(format,
                 impl_name,
+                type.TypeName(),
+                type,
                 bind_each<write_consume_declaration>(type.MethodList()),
                 type);
         }
@@ -2907,6 +2918,8 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         }
     }
 
+    // Once a constructor has created the inner object, copy_composing_inner gives the class's mixins its pointer, if the
+    // implementation type lists a nested implements type, whose m_inner they aren't over (see composing_nested)
     static void write_class_override_constructors(writer& w, TypeDef const& type, std::map<std::string, factory_info> const& factories)
     {
         auto type_name = type.TypeName();
@@ -2914,6 +2927,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         auto format = R"(        %T(%)
         {
             % { [[maybe_unused]] auto winrt_impl_discarded = f.%(%%*this, this->m_inner); });
+            impl::copy_composing_inner(*this, this->m_inner);
         }
 )";
 

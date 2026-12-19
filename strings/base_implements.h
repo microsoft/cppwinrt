@@ -173,13 +173,33 @@ WINRT_EXPORT namespace winrt::impl
             "Duplicate nested implements found");
     };
 
+    template <typename... I>
+    struct find_composing_mixins;
+
+    template <typename Nested, typename Mixins>
+    struct composing_nested;
+
+    // A nested implements type is the base of the implements that lists it, unless the list also passes a composable
+    // class's mixins, which the nested type's composing outer doesn't have (see composing_nested)
+    template <typename Nested, typename Mixins>
+    struct nested_implements_base
+    {
+        using type = composing_nested<Nested, Mixins>;
+    };
+
+    template <typename Nested>
+    struct nested_implements_base<Nested, void>
+    {
+        using type = Nested;
+    };
+
     template <typename D, typename Dummy = std::void_t<>, typename... I>
     struct base_implements_impl
         : impl::identity<root_implements<D, I...>> {};
 
     template <typename D, typename... I>
     struct base_implements_impl<D, std::void_t<typename nested_implements<I...>::type>, I...>
-        : nested_implements<I...> {};
+        : nested_implements_base<typename nested_implements<I...>::type, typename find_composing_mixins<I...>::type> {};
 
     template <typename D, typename... I>
     using base_implements = base_implements_impl<D, void, I...>;
@@ -869,6 +889,51 @@ WINRT_EXPORT namespace winrt::impl
                 "The composing outer must hold nothing but the composed object.");
         }
     };
+
+    // An implementation type that composes a projected class gets its root, and so m_inner, from a nested implements type
+    // when it lists one, such as Common in XxxT<D, Common>, where Common derives from implements<Common, ..., composing>.
+    // That root's composing outer doesn't have the class's mixins, so the implements derives from composing_nested
+    // instead, whose composing_inner_mixins places them over a copy of the inner object's pointer. XxxT<D>'s constructors
+    // set the copy with copy_composing_inner once they've created the inner object, which m_inner owns from then on.
+    struct composing_inner_copy
+    {
+    protected:
+        void* m_inner_copy{};
+
+        template <typename T>
+        friend void copy_composing_inner(T& outer, Windows::Foundation::IInspectable const& inner) noexcept;
+    };
+
+    template <typename Mixins>
+    struct WINRT_IMPL_EMPTY_BASES composing_inner_mixins : Mixins, composing_inner_copy
+    {
+    protected:
+        composing_inner_mixins() noexcept
+        {
+            // As in root_implements_composing_outer<true, Mixins>, with the copy in place of m_inner
+            static_assert(std::is_empty_v<Mixins> && sizeof(Mixins) == 1,
+                "The mixins of a composable class must be stateless and all at offset 0.");
+            static_assert(std::is_standard_layout_v<composing_inner_mixins>,
+                "The mixins of a composable class must share the address of the composed object's pointer.");
+            static_assert(sizeof(composing_inner_mixins) == sizeof(void*),
+                "The mixins of a composable class must hold nothing but the composed object's pointer.");
+        }
+    };
+
+    template <typename Nested, typename Mixins>
+    struct composing_nested : Nested, composing_inner_mixins<Mixins>
+    {
+        using Nested::Nested;
+    };
+
+    template <typename T>
+    void copy_composing_inner(T& outer, Windows::Foundation::IInspectable const& inner) noexcept
+    {
+        if constexpr (std::is_base_of_v<composing_inner_copy, T>)
+        {
+            static_cast<composing_inner_copy&>(outer).m_inner_copy = get_abi(inner);
+        }
+    }
 
     template <typename D, bool>
     struct WINRT_IMPL_EMPTY_BASES root_implements_composable_inner

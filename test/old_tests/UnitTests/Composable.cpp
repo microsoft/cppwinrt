@@ -274,3 +274,46 @@ TEST_CASE("Composable other bases")
         REQUIRE(self->CallOverridableMethod() == Base_OverridableMethod);
     }
 }
+
+namespace
+{
+    // A nested implements type in the implements list gives the implementation type its root, and so m_inner
+    struct NestedStringable : implements<NestedStringable, IStringable, composing>
+    {
+        hstring ToString() const
+        {
+            return L"NestedStringable";
+        }
+    };
+
+    struct NestedBase : BaseT<NestedBase, NestedStringable>
+    {
+        hstring OverridableMethod() const
+        {
+            return L"NestedBase=>" + BaseT<NestedBase, NestedStringable>::OverridableMethod();
+        }
+
+        int32_t CallProtectedMethod()
+        {
+            return ProtectedMethod();
+        }
+    };
+
+    // BaseT<D> names its overridable interfaces, as when IBaseOverridesT<D> provided their default implementations
+    static_assert(std::is_same_v<Foo::IBaseOverrides, IBaseOverrides>);
+    static_assert(std::is_same_v<NestedBase::IBaseOverrides, IBaseOverrides>);
+}
+
+TEST_CASE("Composable nested implements")
+{
+    // The members that BaseT<D> provides reach the composed object, which the nested implements type's root holds
+    auto self = make_self<NestedBase>();
+    REQUIRE(self->VirtualMethod() == Base_VirtualMethod);
+    REQUIRE(self->CallOverridableMethod() == std::wstring(L"NestedBase=>") + Base_OverridableMethod.data());
+    REQUIRE(self->OverridableVirtualMethod() == Base_OverridableVirtualMethod);
+    REQUIRE(self->CallProtectedMethod() == Base_ProtectedMethod);
+
+    Base base = *self;
+    REQUIRE(base.CallOverridableMethod() == std::wstring(L"NestedBase=>") + Base_OverridableMethod.data());
+    REQUIRE(base.as<IStringable>().ToString() == L"NestedStringable");
+}

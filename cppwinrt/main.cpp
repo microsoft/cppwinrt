@@ -302,6 +302,55 @@ R"(  local               Local ^%WinDir^%\System32\WinMetadata folder
         }
     }
 
+    // A class implements the interfaces that its overridable interfaces require as overridable too (see get_interfaces),
+    // so they need an overrides_X mixin, even if they aren't exclusive to the class (see has_overrides_mixin)
+    static void build_overridable_required_interfaces(cache const& c)
+    {
+        auto insert_required = [&](auto&& self, TypeDef const& type) -> void
+        {
+            for (auto&& impl : type.InterfaceImpl())
+            {
+                auto const required = impl.Interface();
+
+                if (required.type() == TypeDefOrRef::TypeSpec)
+                {
+                    continue;
+                }
+
+                auto const [type_namespace, type_name] = get_type_namespace_and_name(required);
+
+                if (settings.overridable_required_interfaces.insert({ type_namespace, type_name }).second)
+                {
+                    if (auto const required_type = c.find(type_namespace, type_name))
+                    {
+                        self(self, required_type);
+                    }
+                }
+            }
+        };
+
+        for (auto&& [ns, members] : c.namespaces())
+        {
+            for (auto&& type : members.classes)
+            {
+                for (auto&& impl : type.InterfaceImpl())
+                {
+                    if (impl.Interface().type() == TypeDefOrRef::TypeSpec || !has_attribute(impl, "Windows.Foundation.Metadata", "OverridableAttribute"))
+                    {
+                        continue;
+                    }
+
+                    auto const [type_namespace, type_name] = get_type_namespace_and_name(impl.Interface());
+
+                    if (auto const overridable = c.find(type_namespace, type_name))
+                    {
+                        insert_required(insert_required, overridable);
+                    }
+                }
+            }
+        }
+    }
+
     static void remove_foundation_types(cache& c)
     {
         c.remove_type("Windows.Foundation", "DateTime");
@@ -417,6 +466,7 @@ R"(  local               Local ^%WinDir^%\System32\WinMetadata folder
             settings.base = settings.base || (!settings.component && settings.projection_filter.empty());
             build_fastabi_cache(c);
             build_required_interfaces(c);
+            build_overridable_required_interfaces(c);
 
             if (settings.verbose)
             {

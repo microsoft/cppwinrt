@@ -452,6 +452,7 @@
     <ClCompile Include="Generated Files\module.g.cpp" />
     <ClCompile Include="HierarchyA.cpp" />
     <ClCompile Include="HierarchyB.cpp" />
+    <ClCompile Include="OverridesRequiredBase.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
@@ -460,6 +461,7 @@
   <ItemGroup>
     <ClInclude Include="HierarchyA.h" />
     <ClInclude Include="HierarchyB.h" />
+    <ClInclude Include="OverridesRequiredBase.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="VelocityBase.h" />
   </ItemGroup>

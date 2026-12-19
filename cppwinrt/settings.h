@@ -35,6 +35,10 @@ namespace cppwinrt
         // The namespace and name of every non-generic interface that another interface requires
         std::set<std::pair<std::string_view, std::string_view>> required_interfaces;
 
+        // The namespace and name of every non-generic interface that a class's overridable interface requires, directly or
+        // not, which the class implements as overridable too
+        std::set<std::pair<std::string_view, std::string_view>> overridable_required_interfaces;
+
         bool modules{}; // Generate per-namespace C++20 module interface units (.ixx)
 
         std::set<std::string> module_include;
