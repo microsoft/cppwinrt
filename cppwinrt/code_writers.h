@@ -2918,8 +2918,9 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         }
     }
 
-    // Once a constructor has created the inner object, copy_composing_inner gives the class's mixins its pointer, if the
-    // implementation type lists a nested implements type, whose m_inner they aren't over (see composing_nested)
+    // Once a constructor has created the inner object, copy_composing_inner gives the class's mixins a reference of their
+    // own to it, if the implementation type lists a nested implements type, whose m_inner they aren't over (see
+    // composing_nested)
     static void write_class_override_constructors(writer& w, TypeDef const& type, std::map<std::string, factory_info> const& factories)
     {
         auto type_name = type.TypeName();

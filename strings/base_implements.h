@@ -893,15 +893,13 @@ WINRT_EXPORT namespace winrt::impl
     // An implementation type that composes a projected class gets its root, and so m_inner, from a nested implements type
     // when it lists one, such as Common in XxxT<D, Common>, where Common derives from implements<Common, ..., composing>.
     // That root's composing outer doesn't have the class's mixins, so the implements derives from composing_nested
-    // instead, whose composing_inner_mixins places them over a copy of the inner object's pointer. XxxT<D>'s constructors
-    // set the copy with copy_composing_inner once they've created the inner object, which m_inner owns from then on.
+    // instead, whose composing_inner_mixins places them over a reference of their own to the inner object, which
+    // XxxT<D>'s constructors set with copy_composing_inner once they've created the inner object. It's a reference rather
+    // than a copy of the pointer so that the mixins can't reach a released object if code resets m_inner.
     struct composing_inner_copy
     {
     protected:
-        void* m_inner_copy{};
-
-        template <typename T>
-        friend void copy_composing_inner(T& outer, Windows::Foundation::IInspectable const& inner) noexcept;
+        Windows::Foundation::IInspectable m_inner_copy;
     };
 
     template <typename Mixins>
@@ -910,7 +908,7 @@ WINRT_EXPORT namespace winrt::impl
     protected:
         composing_inner_mixins() noexcept
         {
-            // As in root_implements_composing_outer<true, Mixins>, with the copy in place of m_inner
+            // As in root_implements_composing_outer<true, Mixins>, with the mixins' own reference in place of m_inner
             static_assert(std::is_empty_v<Mixins> && sizeof(Mixins) == 1,
                 "The mixins of a composable class must be stateless and all at offset 0.");
             static_assert(std::is_standard_layout_v<composing_inner_mixins>,
@@ -924,6 +922,24 @@ WINRT_EXPORT namespace winrt::impl
     struct composing_nested : Nested, composing_inner_mixins<Mixins>
     {
         using Nested::Nested;
+
+    protected:
+        // The nested type can itself be an implementation type that composes a class through another nested type, so
+        // each layer's constructor gives its own mixins and those of the layers below it the inner object that m_inner
+        // now holds, as when every layer reached the composed object through m_inner. A call through the implementation
+        // type finds the outermost layer's function, which hides the others.
+        void winrt_impl_copy_composing_inner(Windows::Foundation::IInspectable const& inner) noexcept
+        {
+            this->composing_inner_mixins<Mixins>::m_inner_copy = inner;
+
+            if constexpr (std::is_base_of_v<composing_inner_copy, Nested>)
+            {
+                Nested::winrt_impl_copy_composing_inner(inner);
+            }
+        }
+
+        template <typename T>
+        friend void copy_composing_inner(T& outer, Windows::Foundation::IInspectable const& inner) noexcept;
     };
 
     template <typename T>
@@ -931,7 +947,7 @@ WINRT_EXPORT namespace winrt::impl
     {
         if constexpr (std::is_base_of_v<composing_inner_copy, T>)
         {
-            static_cast<composing_inner_copy&>(outer).m_inner_copy = get_abi(inner);
+            outer.winrt_impl_copy_composing_inner(inner);
         }
     }
 

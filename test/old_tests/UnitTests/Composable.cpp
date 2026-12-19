@@ -297,11 +297,32 @@ namespace
         {
             return ProtectedMethod();
         }
+
+        void ResetInner()
+        {
+            this->m_inner = nullptr;
+        }
     };
 
     // BaseT<D> names its overridable interfaces, as when IBaseOverridesT<D> provided their default implementations
     static_assert(std::is_same_v<Foo::IBaseOverrides, IBaseOverrides>);
     static_assert(std::is_same_v<NestedBase::IBaseOverrides, IBaseOverrides>);
+
+    // An implementation type can list another one that composes a different class through its own nested implements
+    // type. Both constructors create their inner object into the same m_inner, so the later one gives the mixins of both
+    // layers its inner object, as when each layer reached the composed object through m_inner. XAML can't run here, so
+    // make<> only instantiates the constructors.
+    struct NestedTemplateSelector :
+        winrt::Windows::UI::Xaml::Controls::DataTemplateSelectorT<NestedTemplateSelector, NestedStringable>
+    {
+    };
+
+    struct DoublyNestedStyleSelector :
+        winrt::Windows::UI::Xaml::Controls::StyleSelectorT<DoublyNestedStyleSelector, NestedTemplateSelector>
+    {
+    };
+
+    static_assert(!std::is_void_v<decltype(make<DoublyNestedStyleSelector>())>);
 }
 
 TEST_CASE("Composable nested implements")
@@ -316,4 +337,9 @@ TEST_CASE("Composable nested implements")
     Base base = *self;
     REQUIRE(base.CallOverridableMethod() == std::wstring(L"NestedBase=>") + Base_OverridableMethod.data());
     REQUIRE(base.as<IStringable>().ToString() == L"NestedStringable");
+
+    // The mixins hold a reference of their own to the composed object, so they don't reach a released object if
+    // m_inner is reset
+    self->ResetInner();
+    REQUIRE(self->VirtualMethod() == Base_VirtualMethod);
 }
