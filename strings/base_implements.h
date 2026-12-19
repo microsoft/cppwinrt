@@ -789,7 +789,29 @@ WINRT_EXPORT namespace winrt::impl
         std::atomic<std::uint32_t> m_weak{ 1 };
     };
 
-    template <bool>
+    // An implementation type composing a projected class lists composing_mixins<M> in its implements list, where M is the
+    // class's impl::composable_C (generated with the class), which derives from the class's mixins. M becomes an empty base
+    // of the composing outer, at the address of m_inner, so the mixins reach the inner object without knowing the
+    // implementation type.
+    template <typename Mixins>
+    struct composing_mixins : marker {};
+
+    template <typename... I>
+    struct find_composing_mixins
+    {
+        using type = void;
+    };
+
+    template <typename Mixins, typename... I>
+    struct find_composing_mixins<composing_mixins<Mixins>, I...>
+    {
+        using type = Mixins;
+    };
+
+    template <typename T, typename... I>
+    struct find_composing_mixins<T, I...> : find_composing_mixins<I...> {};
+
+    template <bool, typename Mixins = void>
     struct WINRT_IMPL_EMPTY_BASES root_implements_composing_outer
     {
     protected:
@@ -798,7 +820,7 @@ WINRT_EXPORT namespace winrt::impl
     };
 
     template <>
-    struct WINRT_IMPL_EMPTY_BASES root_implements_composing_outer<true>
+    struct WINRT_IMPL_EMPTY_BASES root_implements_composing_outer<true, void>
     {
         template <typename Qi>
         auto try_as() const noexcept
@@ -823,6 +845,28 @@ WINRT_EXPORT namespace winrt::impl
         auto try_as_with_reason(hresult& code) const noexcept
         {
             return m_inner.try_as_with_reason<Qi>(code);
+        }
+    };
+
+    // MSVC applies WINRT_IMPL_EMPTY_BASES to a partial specialization only if the primary template declares it too
+    template <typename Mixins>
+    struct WINRT_IMPL_EMPTY_BASES root_implements_composing_outer<true, Mixins> : root_implements_composing_outer<true, void>, Mixins
+    {
+    protected:
+        root_implements_composing_outer() noexcept
+        {
+            // The mixins read the inner object's pointer at their own address (*(void* const*)this), which is only correct
+            // if they all share the address of m_inner, so a layout that breaks this is a build error. The bases of the
+            // implementation type don't matter: this subobject has the same layout wherever it is placed.
+            static_assert(std::is_empty_v<Mixins> && sizeof(Mixins) == 1,
+                "The mixins of a composable class must be stateless and all at offset 0.");
+            // A standard-layout class has its first member and all of its base class subobjects at its own address.
+            static_assert(std::is_standard_layout_v<root_implements_composing_outer>,
+                "The mixins of a composable class must share the address of the composed object.");
+            // Without __declspec(empty_bases) (WINRT_IMPL_EMPTY_BASES), MSVC doesn't place several empty bases at the
+            // same address, and any other state could move m_inner, so the outer must be no larger than m_inner.
+            static_assert(sizeof(root_implements_composing_outer) == sizeof(Windows::Foundation::IInspectable),
+                "The composing outer must hold nothing but the composed object.");
         }
     };
 
@@ -853,7 +897,7 @@ WINRT_EXPORT namespace winrt::impl
 
     template <typename D, typename... I>
     struct WINRT_IMPL_NOVTABLE root_implements
-        : root_implements_composing_outer<std::disjunction_v<std::is_same<composing, I>...>>
+        : root_implements_composing_outer<std::disjunction_v<std::is_same<composing, I>...>, typename find_composing_mixins<I...>::type>
         , root_implements_composable_inner<D, std::disjunction_v<std::is_same<composable, I>...>>
         , module_lock_updater<!std::disjunction_v<std::is_same<no_module_lock, I>...>>
     {
