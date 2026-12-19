@@ -11,11 +11,13 @@
     </ClCompile>
     <ClCompile Include="Base.cpp" />
     <ClCompile Include="Derived.cpp" />
+    <ClCompile Include="Requiring.cpp" />
     <ClCompile Include="precomp.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Base.h" />
     <ClInclude Include="Derived.h" />
+    <ClInclude Include="Requiring.h" />
     <ClInclude Include="precomp.hpp" />
   </ItemGroup>
   <ItemGroup>

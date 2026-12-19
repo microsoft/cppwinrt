@@ -353,9 +353,11 @@
   <ItemGroup>
     <ClInclude Include="Base.h" />
     <ClInclude Include="Derived.h" />
+    <ClInclude Include="Requiring.h" />
     <ClInclude Include="precomp.hpp" />
     <ClCompile Include="Base.cpp" />
     <ClCompile Include="Derived.cpp" />
+    <ClCompile Include="Requiring.cpp" />
     <ClCompile Include="Generated Files\module.g.cpp" />
     <ClCompile Include="precomp.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>

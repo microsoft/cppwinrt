@@ -343,3 +343,30 @@ TEST_CASE("Composable nested implements")
     self->ResetInner();
     REQUIRE(self->VirtualMethod() == Base_VirtualMethod);
 }
+
+namespace
+{
+    // Requiring's overridable interface requires IRequired, so these get its default implementation as well
+    struct RequiringDefaults : RequiringT<RequiringDefaults>
+    {
+    };
+
+    struct RequiringOverride : RequiringT<RequiringOverride>
+    {
+        hstring RequiredMethod() const
+        {
+            return L"RequiringOverride=>" + RequiringT<RequiringOverride>::RequiredMethod();
+        }
+    };
+}
+
+TEST_CASE("Composable required overridable interface")
+{
+    // Requiring calls the outer object's IRequired, whose default implementation calls Requiring's own
+    auto defaults = make_self<RequiringDefaults>();
+    REQUIRE(defaults->RequiredMethod() == L"Requiring::RequiredMethod");
+    REQUIRE(defaults->CallRequiredMethod() == L"Requiring::RequiredMethod");
+
+    auto overriding = make_self<RequiringOverride>();
+    REQUIRE(overriding->CallRequiredMethod() == L"RequiringOverride=>Requiring::RequiredMethod");
+}
