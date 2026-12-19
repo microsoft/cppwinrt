@@ -983,7 +983,7 @@ implementation, through `overrides_X`'s own private `winrt_impl_as()`:
 inline auto overrides_Windows_UI_Xaml_Controls_IContentControlOverrides::OnContentChanged(
     IInspectable const& oldContent, IInspectable const& newContent) const
 {
-    return winrt_impl_as().direct_Windows_UI_Xaml_Controls_IContentControlOverrides::OnContentChanged(oldContent, newContent);
+    return this->winrt_impl_as().direct_Windows_UI_Xaml_Controls_IContentControlOverrides::OnContentChanged(oldContent, newContent);
 }
 ```
 

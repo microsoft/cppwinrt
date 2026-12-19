@@ -1034,19 +1034,45 @@ namespace cppwinrt
         }
     }
 
-    // The mixins that declare an interface X's methods besides the consume template impl::consume_X<D>, which
-    // implementation types still derive from when they require X: impl::direct_X, which X itself derives from, and
-    // impl::require_X, which the interfaces and classes that require X derive from
+    // The mixins that declare an interface X's methods besides the consume template impl::consume_X<D>, which the types
+    // that don't use the mixins yet still derive from when they require X: impl::direct_X, which X itself derives from,
+    // impl::require_X, which the interfaces and classes that require X derive from, and impl::overrides_X, the default
+    // implementations of an overridable X, which composable implementation types derive from (see write_composable_mixins)
     enum class mixin_kind
     {
         direct,
         require,
     };
 
+    // The class that an interface is exclusive to, and the class's InterfaceImpl for the interface. The class is null if it
+    // isn't in the metadata, and the InterfaceImpl is null if the class doesn't implement the interface.
+    static std::pair<TypeDef, InterfaceImpl> get_exclusive_impl(TypeDef const& type, CustomAttribute const& exclusive_to)
+    {
+        auto const class_type = type.get_cache().find(get_attribute_value<ElemSig::SystemType>(exclusive_to, 0).name);
+
+        if (class_type)
+        {
+            auto const interface_name = type_name(type);
+
+            for (auto&& impl : class_type.InterfaceImpl())
+            {
+                auto const implemented = impl.Interface();
+
+                if (implemented.type() != TypeDefOrRef::TypeSpec && type_name(implemented) == interface_name)
+                {
+                    return { class_type, impl };
+                }
+            }
+        }
+
+        return { class_type, {} };
+    }
+
     // An interface needs a require_X mixin if some type may require it: any interface that isn't exclusive to a class,
     // which types of other winmds may require too, and any other interface that an interface requires. An interface
-    // exclusive to a class is also required by the class if the class implements it as a non-default interface (other than
-    // a protected or overridable one), and by the classes derived from the class if it's the class's default interface.
+    // exclusive to a class is also required by the class if the class implements it as a non-default interface other than
+    // an overridable one, by the class's composable implementation types if it's a protected one, and by the classes
+    // derived from the class if it's the class's default interface.
     static bool has_require_mixin(TypeDef const& type)
     {
         auto const attribute = get_attribute(type, "Windows.Foundation.Metadata", "ExclusiveToAttribute");
@@ -1056,34 +1082,44 @@ namespace cppwinrt
             return true;
         }
 
-        auto const class_type = type.get_cache().find(get_attribute_value<ElemSig::SystemType>(attribute, 0).name);
+        auto const [class_type, impl] = get_exclusive_impl(type, attribute);
 
         if (!class_type)
         {
             return true;
         }
 
-        auto const interface_name = type_name(type);
-
-        for (auto&& impl : class_type.InterfaceImpl())
+        if (!impl)
         {
-            auto const implemented = impl.Interface();
-
-            if (implemented.type() == TypeDefOrRef::TypeSpec || !(type_name(implemented) == interface_name))
-            {
-                continue;
-            }
-
-            if (has_attribute(impl, "Windows.Foundation.Metadata", "DefaultAttribute"))
-            {
-                return !class_type.Flags().Sealed();
-            }
-
-            return !has_attribute(impl, "Windows.Foundation.Metadata", "ProtectedAttribute") &&
-                !has_attribute(impl, "Windows.Foundation.Metadata", "OverridableAttribute");
+            return false;
         }
 
-        return false;
+        if (has_attribute(impl, "Windows.Foundation.Metadata", "ProtectedAttribute"))
+        {
+            return true;
+        }
+
+        if (has_attribute(impl, "Windows.Foundation.Metadata", "DefaultAttribute"))
+        {
+            return !class_type.Flags().Sealed();
+        }
+
+        return !has_attribute(impl, "Windows.Foundation.Metadata", "OverridableAttribute");
+    }
+
+    // An interface that its class implements as an overridable interface gets an impl::overrides_X mixin, whose methods
+    // call those of the composed object, as the default implementations for composable implementation types
+    static bool has_overrides_mixin(TypeDef const& type)
+    {
+        auto const attribute = get_attribute(type, "Windows.Foundation.Metadata", "ExclusiveToAttribute");
+
+        if (!attribute)
+        {
+            return false;
+        }
+
+        auto const impl = get_exclusive_impl(type, attribute).second;
+        return impl && has_attribute(impl, "Windows.Foundation.Metadata", "OverridableAttribute");
     }
 
     // A class that can be derived from gets an impl::base_C mixin, which the classes derived from it derive from for their
@@ -1433,9 +1469,9 @@ namespace cppwinrt
         }
     }
 
-    // Clears a method's output arrays as write_abi_args's put_abi() does, for require_X's forwarders (see
-    // write_require_definition). put_abi is qualified so that a parameter from metadata can't hide it.
-    static void write_require_output_arrays(writer& w, method_signature const& signature)
+    // Clears a method's output arrays as write_abi_args's put_abi() does, for the forwarders of require_X and overrides_X
+    // (see write_forwarder_definition). put_abi is qualified so that a parameter from metadata can't hide it.
+    static void write_forwarder_output_arrays(writer& w, method_signature const& signature)
     {
         for (auto&& [param, param_signature] : signature.params())
         {
@@ -1446,16 +1482,17 @@ namespace cppwinrt
         }
     }
 
-    // The methods of require_X call direct_X's method on the X that winrt_impl_as() queries for, which throws if the object
-    // doesn't implement X (and terminates, in a noexcept method). They name direct_X explicitly, so that a same-named member
-    // of an interface that X requires can't interfere. They call winrt_impl_as() through this->, and an auto_revoke overload
-    // passes winrt::auto_revoke qualified, so that a parameter from metadata can't hide either name. Output arrays are
-    // cleared first, as a call through a consume template clears them before it queries, so that they are empty if the
-    // query fails. An auto_revoke overload passes its template parameter, the revoker's type, to direct_X's, so that the
-    // call depends on it: Clang resolves a call that doesn't depend on a template parameter where the template is defined,
-    // and would instantiate direct_X's overload and the revoker's class to deduce the call's type, for every event, whether
-    // or not the program revokes it automatically. The parameter is named D, as in direct_X's overload.
-    static void write_require_definition(writer& w, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name)
+    // The methods of require_X and overrides_X (the mixin that the prefix names) call direct_X's method on the X that
+    // winrt_impl_as() queries for, which throws if the object doesn't implement X (and terminates, in a noexcept method).
+    // They name direct_X explicitly, so that a same-named member of an interface that X requires can't interfere. They call
+    // winrt_impl_as() through this->, and an auto_revoke overload passes winrt::auto_revoke qualified, so that a parameter
+    // from metadata can't hide either name. Output arrays are cleared first, as a call through a consume template clears
+    // them before it queries, so that they are empty if the query fails. An auto_revoke overload passes its template
+    // parameter, the revoker's type, to direct_X's, so that the call depends on it: Clang resolves a call that doesn't
+    // depend on a template parameter where the template is defined, and would instantiate direct_X's overload and the
+    // revoker's class to deduce the call's type, for every event, whether or not the program revokes it automatically. The
+    // parameter is named D, as in direct_X's overload.
+    static void write_forwarder_definition(writer& w, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name, std::string_view const& prefix)
     {
         auto method_name = get_name(method);
         method_signature signature{ method };
@@ -1465,28 +1502,30 @@ namespace cppwinrt
         auto const template_args = generic ? w.write_temp("<%>", bind_list(", ", generics)) : std::string{};
         auto const direct = w.write_temp("direct_%%::", type_impl_name, template_args);
 
-        auto format = R"(    %auto require_%%::%(%) const% { %return this->winrt_impl_as().%%(%); }
+        auto format = R"(    %auto %%%::%(%) const% { %return this->winrt_impl_as().%%(%); }
 )";
 
         w.write(format,
             generic ? template_head : std::string{ "inline " },
+            prefix,
             type_impl_name,
             template_args,
             method_name,
             bind<write_consume_params>(signature),
             is_noexcept(method) ? " noexcept" : "",
-            bind<write_require_output_arrays>(signature),
+            bind<write_forwarder_output_arrays>(signature),
             direct,
             method_name,
             bind<write_consume_args>(signature));
 
         if (is_add_overload(method))
         {
-            format = R"(    %template <typename D> auto require_%%::%(auto_revoke_t, %) const { return this->winrt_impl_as().%template %<D>(winrt::auto_revoke, %); }
+            format = R"(    %template <typename D> auto %%%::%(auto_revoke_t, %) const { return this->winrt_impl_as().%template %<D>(winrt::auto_revoke, %); }
 )";
 
             w.write(format,
                 template_head,
+                prefix,
                 type_impl_name,
                 template_args,
                 method_name,
@@ -1550,6 +1589,7 @@ namespace cppwinrt
         auto type_namespace = type.TypeNamespace();
         auto type_impl_name = get_impl_name(type_namespace, type_name);
         auto const require = has_require_mixin(type);
+        auto const overrides = has_overrides_mixin(type);
 
         for (auto&& method : type.MethodList())
         {
@@ -1558,7 +1598,12 @@ namespace cppwinrt
 
             if (require)
             {
-                write_require_definition(w, method, generics, type_impl_name);
+                write_forwarder_definition(w, method, generics, type_impl_name, "require_");
+            }
+
+            if (overrides)
+            {
+                write_forwarder_definition(w, method, generics, type_impl_name, "overrides_");
             }
         }
 
@@ -1593,7 +1638,7 @@ namespace cppwinrt
 
                 if (require)
                 {
-                    write_require_definition(w, method, generics, type_impl_name);
+                    write_forwarder_definition(w, method, generics, type_impl_name, "require_");
                 }
             }
         }
@@ -2087,17 +2132,34 @@ namespace cppwinrt
                 bind<write_mixin_extensions>(type, mixin_kind::require),
                 type);
         }
+
+        // An overridable interface is never generic, and overrides_X only declares X's own methods: X is never a fast ABI
+        // class's default interface, and cppwinrt adds no members to it
+        if (has_overrides_mixin(type))
+        {
+            auto format = R"(    struct overrides_%
+    {
+%    private:
+        % winrt_impl_as() const;
+    };
+)";
+
+            w.write(format,
+                impl_name,
+                bind_each<write_consume_declaration>(type.MethodList()),
+                type);
+        }
     }
 
-    // operator X() and winrt_impl_as() of require_X, defined once X is complete. operator X() returns null if the object
-    // doesn't implement X; winrt_impl_as(), which the methods call, throws instead.
-    static void write_require_queries(writer& w, TypeDef const& type)
+    static bool has_mixin_queries(TypeDef const& type)
     {
-        if (!has_require_mixin(type))
-        {
-            return;
-        }
+        return has_require_mixin(type) || has_overrides_mixin(type);
+    }
 
+    // The queries of require_X and overrides_X, defined once X is complete. require_X's operator X() returns null if the
+    // object doesn't implement X; winrt_impl_as(), which the methods call, throws instead.
+    static void write_mixin_queries(writer& w, TypeDef const& type)
+    {
         auto generics = type.GenericParam();
         auto guard{ w.push_generic_params(generics) };
         auto type_name = type.TypeName();
@@ -2108,6 +2170,24 @@ namespace cppwinrt
         }
 
         auto const impl_name = get_impl_name(type.TypeNamespace(), type_name);
+
+        if (has_overrides_mixin(type))
+        {
+            auto format = R"(    inline % overrides_%::winrt_impl_as() const { return { impl::as_abi<%>(*(void* const*)this, impl::guid_v<%>), take_ownership_from_abi }; }
+)";
+
+            w.write(format,
+                type,
+                impl_name,
+                type,
+                type);
+        }
+
+        if (!has_require_mixin(type))
+        {
+            return;
+        }
+
         auto const template_prefix = empty(generics) ? std::string{ "inline " } : w.write_temp("template <%> ", bind<write_generic_typenames>(generics));
         auto const template_args = empty(generics) ? std::string{} : w.write_temp("<%>", bind_list(", ", generics));
 
@@ -2680,90 +2760,18 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         }
     }
 
-    // The interfaces that XxxT<D> lists in impl::require<>
+    // The interfaces whose require_X mixins are public bases of a composable class's impl::composable_C: those that aren't
+    // overridable or protected
     static bool is_class_override_require(interface_info const& info)
     {
         return !info.overridable && !info.is_protected;
-    }
-
-    static void write_class_override_requires(writer& w, get_interfaces_t const& interfaces)
-    {
-        for (auto&& [name, info] : interfaces)
-        {
-            if (is_class_override_require(info))
-            {
-                w.write(", %", name);
-            }
-        }
-    }
-
-    static void write_class_override_protected_requires(writer& w, get_interfaces_t const& interfaces)
-    {
-        bool first = true;
-
-        for (auto&& [name, info] : interfaces)
-        {
-            if (info.is_protected)
-            {
-                if (first)
-                {
-                    first = false;
-                    w.write(",\n        protected impl::require<D, %", name);
-                }
-                else
-                {
-                    w.write(", %", name);
-                }
-            }
-        }
-
-        if (!first)
-        {
-            w.write('>');
-        }
-    }
-
-    static void write_class_override_defaults(writer& w, get_interfaces_t const& interfaces)
-    {
-        bool first = true;
-
-        for (auto&& [name, info] : interfaces)
-        {
-            if (!info.overridable)
-            {
-                continue;
-            }
-
-            if (first)
-            {
-                first = false;
-                w.write(",\n        %T<D>", name);
-            }
-            else
-            {
-                w.write(", %T<D>", name);
-            }
-        }
-    }
-
-    static void write_class_override_bases(writer& w, TypeDef const& type)
-    {
-        for (auto&& base : get_bases(type))
-        {
-            w.write(", %", base);
-        }
     }
 
     static void write_class_override_friends(writer& w, get_interfaces_t const& interfaces)
     {
         for (auto&& [name, info] : interfaces)
         {
-            if (info.is_protected)
-            {
-                w.write("\n        friend impl::consume_t<D, %>;", name);
-                w.write("\n        friend impl::require_one<D, %>;", name);
-            }
-            else if (info.overridable)
+            if (info.overridable && !info.is_protected)
             {
                 w.write("\n        friend impl::produce<D, %>;", name);
             }
@@ -2781,6 +2789,63 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
                 return;
             }
         }
+    }
+
+    // A composable class's mixins, gathered into one struct, impl::composable_C, which its implementation types place over
+    // m_inner (see composing_mixins in base_implements.h): the require_X of the interfaces that the class implements and
+    // requires, the class's own base_C and those of its base classes, the overrides_X of its overridable interfaces, and
+    // the require_X of its protected interfaces as protected bases, which only the implementation types can call
+    static void write_composable_mixins(writer& w, TypeDef const& type)
+    {
+        if (!has_composable_constructors(w, type))
+        {
+            return;
+        }
+
+        auto const interfaces = get_interfaces(w, type);
+        std::vector<std::string> bases;
+
+        for (auto&& [name, info] : interfaces)
+        {
+            if (is_class_override_require(info))
+            {
+                bases.push_back(get_consume_name("require_", name));
+            }
+        }
+
+        bases.push_back("base_" + get_impl_name(type.TypeNamespace(), type.TypeName()));
+
+        for (auto&& base : get_bases(type))
+        {
+            w.add_depends(base);
+            bases.push_back("base_" + get_impl_name(base.TypeNamespace(), base.TypeName()));
+        }
+
+        for (auto&& [name, info] : interfaces)
+        {
+            if (info.overridable)
+            {
+                bases.push_back(get_consume_name("overrides_", name));
+            }
+        }
+
+        for (auto&& [name, info] : interfaces)
+        {
+            if (info.is_protected)
+            {
+                bases.push_back("protected " + get_consume_name("require_", name));
+            }
+        }
+
+        auto format = R"(    struct WINRT_IMPL_EMPTY_BASES composable_% :
+        %
+    {
+    };
+)";
+
+        w.write(format,
+            get_impl_name(type.TypeNamespace(), type.TypeName()),
+            bind_list(",\n        ", bases));
     }
 
     static void write_call_factory(writer& w, TypeDef const& type, TypeDef const& factory)
@@ -2905,29 +2970,33 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
 
     static void write_class_override_usings(writer& w, get_interfaces_t const& required_interfaces)
     {
-        std::map<std::string_view, std::map<std::string, interface_info>> method_usage;
+        // A name that XxxT<D> gets from more than one interface needs a using-declaration for each mixin that declares it.
+        // XxxT<D> follows this namespace's definitions, so the return types of the members of this namespace's interfaces
+        // are already deduced, and they're listed first (see write_interface_usings).
+        std::map<std::string_view, std::set<std::pair<bool, std::string>>> method_usage;
 
-        for (auto&& interface_desc : required_interfaces)
+        for (auto&& [interface_name, info] : required_interfaces)
         {
-            for (auto&& method : interface_desc.second.type.MethodList())
+            auto const mixin = get_consume_name(info.overridable ? "overrides_" : "require_", interface_name);
+            auto const other_namespace = info.type.TypeNamespace() != w.type_namespace;
+
+            for (auto&& method : info.type.MethodList())
             {
-                method_usage[get_name(method)].insert(interface_desc);
+                method_usage[get_name(method)].insert({ other_namespace, mixin });
             }
         }
 
-        for (auto&& [method_name, interfaces] : method_usage)
+        for (auto&& [method_name, mixins] : method_usage)
         {
-            if (interfaces.size() <= 1)
+            if (mixins.size() <= 1)
             {
                 continue;
             }
 
-            for (auto&& [interface_name, info] : interfaces)
+            for (auto&& [other_namespace, mixin] : mixins)
             {
-                w.write(info.overridable
-                        ? "        using %T<D>::%;\n"
-                        : "        using impl::consume_t<D, %>::%;\n",
-                    interface_name,
+                w.write("        using impl::%::%;\n",
+                    mixin,
                     method_name);
             }
         }
@@ -2935,28 +3004,14 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
 
     static void write_class_override(writer& w, TypeDef const& type)
     {
-        auto factories = get_factories(w, type);
-        bool has_composable_factories{};
-
-        for (auto&& [interface_name, factory] : factories)
-        {
-            if (factory.composable && !empty(factory.type.MethodList()))
-            {
-                has_composable_factories = true;
-                break;
-            }
-        }
-
-        if (!has_composable_factories)
+        if (!has_composable_constructors(w, type))
         {
             return;
         }
 
         auto format = R"(    template <typename D, typename... Interfaces>
     struct %T :
-        implements<D%, composing, Interfaces...>,
-        impl::require<D%>%,
-        impl::base<D, %%>%
+        implements<D, impl::composing_mixins<impl::composable_%>%, composing, Interfaces...>
     {
         using composable = %;%
 %    protected:
@@ -2964,16 +3019,13 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
 )";
 
         auto type_name = type.TypeName();
+        auto factories = get_factories(w, type);
         auto interfaces = get_interfaces(w, type);
 
         w.write(format,
             type_name,
+            get_impl_name(type.TypeNamespace(), type_name),
             bind<write_class_override_implements>(interfaces),
-            bind<write_class_override_requires>(interfaces),
-            bind<write_class_override_protected_requires>(interfaces),
-            type_name,
-            bind<write_class_override_bases>(type),
-            bind<write_class_override_defaults>(interfaces),
             type_name,
             bind<write_class_override_friends>(interfaces),
             bind<write_class_override_iterable>(type_name, interfaces),
