@@ -38,6 +38,10 @@ header, compiled without a PCH.
 | Windows Terminal, full Debug build: time / peak memory of the build / build outputs | 834 s / 17.7 GB / 40.6 GB | 768 s / 14.0 GB / 35.2 GB | -8% / -21% / -13% |
 | Windows Terminal with C++20 modules (prototype), full Release build: time / peak memory of the build / IFCs / build outputs | 982 s / 9.26 GB / 363 MB / 27.4 GB | 982 s / 9.11 GB / 253 MB / 26.9 GB | 0% / -2% / -30% / -2% |
 
+These measure the prototype that the pull requests of the [Roadmap](#roadmap) implement. With the last of them, the Blank
+App PCH measured -22% / -29% / -28% (C++17) and -21% / -27% / -25% (C++20) against master, and the
+`Windows.UI.Xaml.Controls.h` TU -26% (C++17) and -24% (C++20) in time, with MSVC 14.52, median of 5 runs, alternated.
+
 No new warnings (MSVC `/Wall` x64 and x86, `/analyze`, clang `-Wall -Wextra`), identical runtime behavior under MSVC
 and clang, no runtime regressions, and the test matrix of CI passes, including component authoring and fast ABI (see
 [Results](#results) and [Validation](#validation)). Windows Terminal, which authors XAML controls on top of WinUI 2,
@@ -67,9 +71,9 @@ The change lands in master in five stages, each one or more pull requests that b
 5. **Composable implementation types and components** use the mixins (see
    [Composable implementation types](#composable-implementation-types)), and the CRTP consume templates are removed.
 
-Stages 4 and 5 keep the consume templates for the types that don't use the mixins yet. In this document, *master* is
-the design before the change, and *consume mixins* is a complete implementation of the design; the measurements compare
-the two.
+Until the last pull request of stage 5, the generated headers keep the consume templates for the types that don't use the
+mixins yet. In this document, *master* is the design before the change, and *consume mixins* is a complete
+implementation of the design; the measurements compare the two.
 
 ## Motivation
 
@@ -724,10 +728,10 @@ revokes automatically, as with master. `direct_X`'s overload constructs the revo
 class is only instantiated with the overload, and `require_X`'s passes its template parameter on, so that its call depends
 on it: Clang resolves a call that doesn't depend on a template parameter where the template is defined, and would
 otherwise instantiate `direct_X`'s overload and the revoker's class to deduce the call's type, for every event of a
-required interface. Making both sides templates also keeps collisions between them ambiguous. Until the consume templates
-are removed (see [Roadmap](#roadmap)), their `auto_revoke` overloads are member templates too, so that their collisions
-with the mixins' stay ambiguous as well. The template parameter is unnamed in the declarations, and named `D` in the
-definitions, which no parameter from metadata can have while every method is also declared in a consume template
+required interface. Making both sides templates also keeps collisions between them ambiguous. While the consume templates
+remained (see [Roadmap](#roadmap)), their `auto_revoke` overloads were member templates too, so that their collisions
+with the mixins' stayed ambiguous as well. The template parameter is unnamed in the declarations, and named `D` in the
+definitions, a name that master already reserved, since every method was declared in a consume template
 `consume_X<D>`. `require_X`'s forwarders call `this->winrt_impl_as()` and pass `winrt::auto_revoke`, which a parameter's
 name can't hide either, so the mixins add no name that a parameter could collide with (see #1668). Registering with
 `auto_revoke` through a required interface now queries once instead of twice; this is the only behavior change.
@@ -849,9 +853,9 @@ In `direct_X`, the cast is to the object itself; in `require_X`, it calls `opera
 interface, as the cast through `D` did before. The same applies to:
 
 - `get_unchecked()` and `wait_for()` of the four `IAsync*` interfaces, in `base_coroutine_foundation.h`;
-- `IMap`/`IMapView` `TryLookup` and `TryRemove`, whose code is unchanged: the `WINRT_IMPL_SHIM` macro they use to reach
-  the ABI no longer casts through `D`, so it gets the object's own pointer in `direct_X` and a queried temporary's in
-  `require_X`;
+- `IMap`/`IMapView` `TryLookup` and `TryRemove`, which reach the ABI through the object's own pointer in `direct_X` and
+  through the queried temporary's in `require_X`, where the consume templates' members used the `WINRT_IMPL_SHIM` macro,
+  which cast through `D`;
 - `IBuffer::data()` and `IMemoryBufferReference::data()`, which reinterpret the object as `IUnknown` to query for the
   byte access interface.
 
@@ -1729,7 +1733,7 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
 - **Internals.** `impl::consume`, `impl::consume_t`, `impl::require`, `impl::require_one`, `impl::base`,
   `impl::base_one`, `impl::consume_general`, `impl::consume_noexcept`, and `impl::consume_noexcept_remove_overload` are
   removed; code that names them (such as `test/old_tests/UnitTests/casts.cpp`) must use the new names.
-  `WINRT_IMPL_SHIM` no longer refers to `D`.
+  `WINRT_IMPL_SHIM`, which cast through `D`, is removed.
 - **Behavior.** `auto_revoke` through a required interface makes one fewer `QueryInterface` call.
 - **Iterator operators.** `++` and `*` are members of `IIterator<T>` and `IBindableIterator` themselves, through their
   `direct_X`. A class that implements one of them as a non-default interface no longer has them; no class in the
@@ -1746,7 +1750,7 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
   (`operator impl::producer_ref<Base>`), both without `QueryInterface`. The fast default interface's `direct_X` has the
   methods of the class's fast interfaces, as `consume_X<D>` did, and the fast base declarations are generated as before.
   See [Validation](#validation).
-- **Generated files** are 1.8% larger on disk (62.1 vs 61.0 MB), mostly forwarder definitions.
+- **Generated files** are 1.3% larger on disk (62.3 vs 61.5 MB for the Windows projection), mostly forwarder definitions.
 
 ## Future work
 

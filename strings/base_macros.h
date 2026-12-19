@@ -20,8 +20,6 @@
 #define WINRT_IMPL_COROUTINES
 #endif // __cpp_lib_coroutine
 
-#define WINRT_IMPL_SHIM(...) (*(abi_t<__VA_ARGS__>**)&static_cast<__VA_ARGS__ const&>(static_cast<D const&>(*this)))
-
 #ifndef WINRT_EXPORT
 #ifdef WINRT_IMPL_BUILD_MODULE
 #define WINRT_EXPORT export extern "C++"
