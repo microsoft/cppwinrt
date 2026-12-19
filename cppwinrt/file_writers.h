@@ -119,6 +119,7 @@ namespace cppwinrt
             w.write_each<write_interface_abi>(members.interfaces);
             w.write_each<write_delegate_abi>(members.delegates);
             w.write_each<write_consume>(members.interfaces);
+            w.write_each<write_base_declaration>(members.classes);
             w.write_each<write_struct_abi>(members.structs);
         }
 
@@ -183,6 +184,12 @@ namespace cppwinrt
             promote = write_structs(w, members.structs);
             w.write_each<write_class>(members.classes);
             w.write_each<write_interface_override>(members.classes);
+        }
+
+        if (std::any_of(members.classes.begin(), members.classes.end(), has_base_mixin))
+        {
+            auto wrap_impl = wrap_impl_namespace(w);
+            w.write_each<write_base_definition>(members.classes);
         }
 
         if (std::any_of(members.classes.begin(), members.classes.end(), has_class_layout_check))

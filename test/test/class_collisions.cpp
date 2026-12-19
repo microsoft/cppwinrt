@@ -50,3 +50,20 @@ TEST_CASE("class_collisions with members from another namespace")
     STATIC_REQUIRE(!can_call_close<ICloser>::value);
     STATIC_REQUIRE(!can_call_close<Closer>::value);
 }
+
+// FastCloser is a fast ABI class whose default interface requires IClosable, so it reaches IClosable through its default
+// interface, once: calling Close() on it, and converting it to IClosable, aren't ambiguous.
+TEST_CASE("class_collisions with a fast ABI class")
+{
+    STATIC_REQUIRE(can_call_close<FastCloser>::value);
+    STATIC_REQUIRE(std::is_convertible_v<FastCloser, IClosable>);
+}
+
+// FastIterable is a fast ABI class whose default interface requires IIterable<int32_t>, and which implements
+// IVector<int32_t> too. It still declares its own begin() and end(), which choose the index-based iterator because the
+// class has GetAt, rather than inheriting those of its default interface, which can only use First().
+TEST_CASE("class_collisions with a fast ABI iterable class")
+{
+    STATIC_REQUIRE(std::is_same_v<decltype(std::declval<FastIterable const&>().begin()), impl::fast_iterator<FastIterable>>);
+    STATIC_REQUIRE(std::is_same_v<decltype(std::declval<FastIterable const&>().end()), impl::fast_iterator<FastIterable>>);
+}

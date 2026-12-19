@@ -7,6 +7,15 @@ namespace Windows.Foundation.Metadata
     attribute NoExceptionAttribute
     {
     }
+
+    [attributeusage(target_runtimeclass)]
+    [attributename("fastabi2")]
+    [contract(Windows.Foundation.FoundationContract, 4)]
+    attribute FastAbiAttribute
+    {
+        type Contract;
+        unsigned __int32 Version;
+    }
 }
 
 namespace test_component
@@ -453,6 +462,42 @@ namespace test_component
         }
 
         midl_pragma warning(default: 4066)
+
+        // A fast ABI class whose default interface requires an interface that isn't exclusive to the class
+        [contractversion(1)]
+        apicontract FastContract{};
+
+        [contract(FastContract, 1)]
+        [exclusiveto(FastCloser)]
+        [uuid(9492CE21-3F9D-4438-BE61-B2CEFB6DC2D8)]
+        interface IFastCloser requires Windows.Foundation.IClosable
+        {
+            Int32 Value{ get; };
+        }
+
+        [contract(FastContract, 1)]
+        [fastabi2(FastContract, 1)]
+        runtimeclass FastCloser
+        {
+            [default] interface IFastCloser;
+        }
+
+        // A fast ABI class whose default interface requires an iterable, and which implements a vector too
+        [contract(FastContract, 1)]
+        [exclusiveto(FastIterable)]
+        [uuid(4A2FBA49-58B0-4C60-BAE5-9ECBAD842A19)]
+        interface IFastIterable requires Windows.Foundation.Collections.IIterable<Int32>
+        {
+            Int32 Value{ get; };
+        }
+
+        [contract(FastContract, 1)]
+        [fastabi2(FastContract, 1)]
+        runtimeclass FastIterable
+        {
+            [default] interface IFastIterable;
+            interface Windows.Foundation.Collections.IVector<Int32>;
+        }
     }
 
     [exclusiveto(test_component.OverloadClass)]

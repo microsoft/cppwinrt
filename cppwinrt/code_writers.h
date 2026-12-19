@@ -1034,21 +1034,63 @@ namespace cppwinrt
         }
     }
 
-    // The mixins that declare an interface X's methods besides the consume template impl::consume_X<D>, which types other
-    // than interfaces still derive from when they require X: impl::direct_X, which X itself derives from, and
-    // impl::require_X, which the interfaces that require X derive from
+    // The mixins that declare an interface X's methods besides the consume template impl::consume_X<D>, which
+    // implementation types still derive from when they require X: impl::direct_X, which X itself derives from, and
+    // impl::require_X, which the interfaces and classes that require X derive from
     enum class mixin_kind
     {
         direct,
         require,
     };
 
-    // An interface needs a require_X mixin if another interface may require it: any interface that isn't exclusive to a
-    // class, which interfaces of other winmds may require too, and any other interface that an interface requires
+    // An interface needs a require_X mixin if some type may require it: any interface that isn't exclusive to a class,
+    // which types of other winmds may require too, and any other interface that an interface requires. An interface
+    // exclusive to a class is also required by the class if the class implements it as a non-default interface (other than
+    // a protected or overridable one), and by the classes derived from the class if it's the class's default interface.
     static bool has_require_mixin(TypeDef const& type)
     {
-        return !has_attribute(type, "Windows.Foundation.Metadata", "ExclusiveToAttribute") ||
-            settings.required_interfaces.count({ type.TypeNamespace(), type.TypeName() }) != 0;
+        auto const attribute = get_attribute(type, "Windows.Foundation.Metadata", "ExclusiveToAttribute");
+
+        if (!attribute || settings.required_interfaces.count({ type.TypeNamespace(), type.TypeName() }) != 0)
+        {
+            return true;
+        }
+
+        auto const class_type = type.get_cache().find(get_attribute_value<ElemSig::SystemType>(attribute, 0).name);
+
+        if (!class_type)
+        {
+            return true;
+        }
+
+        auto const interface_name = type_name(type);
+
+        for (auto&& impl : class_type.InterfaceImpl())
+        {
+            auto const implemented = impl.Interface();
+
+            if (implemented.type() == TypeDefOrRef::TypeSpec || !(type_name(implemented) == interface_name))
+            {
+                continue;
+            }
+
+            if (has_attribute(impl, "Windows.Foundation.Metadata", "DefaultAttribute"))
+            {
+                return !class_type.Flags().Sealed();
+            }
+
+            return !has_attribute(impl, "Windows.Foundation.Metadata", "ProtectedAttribute") &&
+                !has_attribute(impl, "Windows.Foundation.Metadata", "OverridableAttribute");
+        }
+
+        return false;
+    }
+
+    // A class that can be derived from gets an impl::base_C mixin, which the classes derived from it derive from for their
+    // conversion to it
+    static bool has_base_mixin(TypeDef const& type)
+    {
+        return get_default_interface(type) && !type.Flags().Sealed();
     }
 
     // Turns an interface's name as the writer writes it, such as "winrt::Windows::Foundation::Collections::IVector<T>",
@@ -1563,13 +1605,13 @@ namespace cppwinrt
         return name == "Windows.Foundation.Collections.IIterable`1" || name == "Windows.UI.Xaml.Interop.IBindableIterable";
     }
 
-    // begin() and end() choose the iterator from the type that declares them: an index-based fast_iterator over it when it
-    // has GetAt, and First() otherwise. A type declares them if it is iterable or lists a required iterable, so
-    // each writer decides with the same condition as for that list. Their bodies call GetAt() or First(), which the
-    // namespace header defines after the type, so they must only be compiled when they're called. The members of a class
-    // template are; a type that isn't a template declares them as member templates instead. A type doesn't declare the one
-    // that has the name of its class: a class can't have such a member, and in XxxT<D>, it would hide the class from the
-    // constructors.
+    // begin() and end() choose the iterator from the type that declares them: an index-based fast_iterator over it when
+    // it has GetAt, and First() otherwise. A type declares them if it is iterable or lists a required iterable, so each
+    // writer decides with the same condition as for that list, except for a fast ABI class (see
+    // write_fast_class_iterable). Their bodies call GetAt() or First(), which the namespace header defines after the
+    // type, so they must only be compiled when they're called. The members of a class template are; a type that isn't a
+    // template declares them as member templates instead. A type doesn't declare the one that has the name of its
+    // class: a class can't have such a member, and in XxxT<D>, it would hide the class from the constructors.
     static void write_iterable_members(writer& w, std::string_view const& self, std::string_view const& class_name, bool is_template)
     {
         auto write_member = [&](std::string_view const& name, std::string_view const& helper)
@@ -2086,6 +2128,37 @@ namespace cppwinrt
             template_args,
             type,
             type);
+    }
+
+    static void write_base_declaration(writer& w, TypeDef const& type)
+    {
+        if (!has_base_mixin(type))
+        {
+            return;
+        }
+
+        auto format = R"(    struct base_%
+    {
+        operator %() const noexcept;
+    };
+)";
+
+        w.write(format, get_impl_name(type.TypeNamespace(), type.TypeName()), type);
+    }
+
+    // operator C() of base_C, defined once C is complete. A C holds its default interface, so converting to C queries for
+    // that interface, and returns null if the object doesn't implement it.
+    static void write_base_definition(writer& w, TypeDef const& type)
+    {
+        if (!has_base_mixin(type))
+        {
+            return;
+        }
+
+        auto format = R"(    inline base_%::operator %() const noexcept { return { impl::try_as_abi<%>(*(void* const*)this, impl::guid_v<%>), take_ownership_from_abi }; }
+)";
+
+        w.write(format, get_impl_name(type.TypeNamespace(), type.TypeName()), type, type, get_default_interface(type));
     }
 
     static void write_produce_params(writer& w, method_signature const& signature)
@@ -2978,17 +3051,15 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
 
     static void write_class_usings(writer& w, TypeDef const& type)
     {
-        auto type_name = type.TypeName();
         auto default_interface = get_default_interface(type);
         auto default_interface_name = w.write_temp("%", default_interface);
 
         // A name that the class gets from more than one interface needs a using-declaration for each base that declares it.
         // The default interface X counts as one interface, since it merges the members of the interfaces it requires itself,
         // but the using-declarations name the mixins that declare those members, direct_X and the require_Y of each interface
-        // Y that X requires, so that they can be ordered as in write_interface_usings: members whose return types may already
-        // be deduced first, which are those of the mixins of other namespaces' interfaces. The class gets the members of its
-        // other interfaces from consume templates, which aren't deduced before the class is defined, so they are listed with
-        // the members of this namespace's interfaces.
+        // Y that X requires, as well as the require_Y of each interface that the class requires itself, so that they can be
+        // ordered as in write_interface_usings: members whose return types may already be deduced first, which are those of
+        // the mixins of other namespaces' interfaces.
         struct member_usage
         {
             std::set<std::string> interfaces;
@@ -3005,16 +3076,14 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
             }
 
             auto const through_default = info.defaulted && !info.base;
-            auto const base = through_default
-                ? get_consume_name(interface_name == default_interface_name ? "direct_" : "require_", interface_name)
-                : w.write_temp("consume_t<%, %>", type_name, interface_name);
-            auto const never_deduced = !through_default || info.type.TypeNamespace() == w.type_namespace;
+            auto const base = get_consume_name(interface_name == default_interface_name ? "direct_" : "require_", interface_name);
+            auto const own_namespace = info.type.TypeNamespace() == w.type_namespace;
 
             for (auto&& method : info.type.MethodList())
             {
                 auto& usage = method_usage[get_name(method)];
                 usage.interfaces.insert(through_default ? default_interface_name : interface_name);
-                usage.bases.insert({ never_deduced, base });
+                usage.bases.insert({ own_namespace, base });
             }
         }
 
@@ -3025,7 +3094,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
                 continue;
             }
 
-            for (auto&& [never_deduced, base] : usage.bases)
+            for (auto&& [own_namespace, base] : usage.bases)
             {
                 w.write("        using impl::%::%;\n",
                     base,
@@ -3033,7 +3102,6 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
             }
         }
     }
-
     static void write_interface(writer& w, TypeDef const& type)
     {
         auto type_name = type.TypeName();
@@ -3479,86 +3547,58 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         return promote;
     }
 
-    // The interfaces that a class lists in impl::require<>: those it doesn't get through its default interface, other than
-    // protected and overridable ones
+    // The interfaces whose require_X mixins a class derives from: those it doesn't reach through its default interface, other
+    // than protected and overridable ones
     static bool is_class_require(interface_info const& info)
     {
         return (!info.defaulted || info.base) && !info.is_protected && !info.overridable;
     }
 
-    // The interfaces that a fast ABI class lists in impl::require<>: those that aren't exclusive to it (the methods of its
-    // exclusive interfaces are called through its default interface)
+    // The interfaces whose require_X mixins a fast ABI class derives from: those that aren't exclusive to it (the methods of
+    // its exclusive interfaces are called through its default interface), other than those it reaches through its default
+    // interface, which derives from their mixins itself (a class must not derive from the same mixin twice)
     static bool is_fast_class_require(interface_info const& info)
     {
-        return !info.exclusive;
+        return !info.exclusive && (!info.defaulted || info.base);
     }
 
     static void write_class_requires(writer& w, TypeDef const& type)
     {
-        bool first = true;
+        auto separator = ",\n        impl::";
 
         for (auto&& [interface_name, info] : get_interfaces(w, type))
         {
             if (is_class_require(info))
             {
-                if (first)
-                {
-                    first = false;
-                    w.write(",\n        impl::require<%", type.TypeName());
-                }
-
-                w.write(", %", interface_name);
+                w.write("%%", separator, get_consume_name("require_", interface_name));
+                separator = ", impl::";
             }
-        }
-
-        if (!first)
-        {
-            w.write('>');
         }
     }
 
     static void write_fast_class_requires(writer& w, TypeDef const& type)
     {
-        bool first = true;
+        auto separator = ",\n        impl::";
 
         for (auto&& [interface_name, info] : get_interfaces(w, type))
         {
             if (is_fast_class_require(info))
             {
-                if (first)
-                {
-                    first = false;
-                    w.write(",\n        impl::require<%", type.TypeName());
-                }
-
-                w.write(", %", interface_name);
+                w.write("%%", separator, get_consume_name("require_", interface_name));
+                separator = ", impl::";
             }
-        }
-
-        if (!first)
-        {
-            w.write('>');
         }
     }
 
     static void write_class_base(writer& w, TypeDef const& type)
     {
-        bool first = true;
+        auto separator = ",\n        impl::";
 
         for (auto&& base : get_bases(type))
         {
-            if (first)
-            {
-                first = false;
-                w.write(",\n        impl::base<%", type.TypeName());
-            }
-
-            w.write(", %", base);
-        }
-
-        if (!first)
-        {
-            w.write('>');
+            w.add_depends(base);
+            w.write("%base_%", separator, get_impl_name(base.TypeNamespace(), base.TypeName()));
+            separator = ", impl::";
         }
     }
 
@@ -3576,9 +3616,12 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
 
     static void write_fast_class_iterable(writer& w, TypeDef const& type)
     {
+        // Unlike its list of required interfaces, this includes the iterables that a fast ABI class reaches through its
+        // default interface, as it did when the class listed those: the class's begin() and end() choose the iterator from
+        // the class, which can have GetAt from another interface than its default interface.
         for (auto&& [interface_name, info] : get_interfaces(w, type))
         {
-            if (is_fast_class_require(info) && is_iterable(info.type))
+            if (!info.exclusive && is_iterable(info.type))
             {
                 write_iterable_members(w, type.TypeName(), type.TypeName(), false);
                 return;
@@ -3988,10 +4031,10 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
     }
 
     // A projected class is only its interface pointer, IUnknown::m_ptr, which is read at the address of the object, as in
-    // the arguments passed as *(void**)(&value). A standard-layout class has its first member, and all of its base class
-    // subobjects, at its own address (as long as MSVC applies WINRT_IMPL_EMPTY_BASES, which the size check confirms), so a
-    // layout that breaks this, such as a base class inherited twice, is a build error rather than a call through the wrong
-    // pointer.
+    // the arguments passed as *(void**)(&value), and its mixins are empty base classes that read it at their own address.
+    // A standard-layout class has its first member, and all of its base class subobjects, at its own address (as long as
+    // MSVC applies WINRT_IMPL_EMPTY_BASES, which the size check confirms), so a layout that breaks this, such as a mixin
+    // inherited twice, is a build error rather than a call through the wrong pointer.
     static void write_class_layout_check(writer& w, TypeDef const& type)
     {
         if (has_class_layout_check(type))

@@ -790,9 +790,11 @@ Being templates, generic mixins are still compiled only for the element types th
 
 **After.** The mixins don't know `D`, so `begin()` and `end()` are written into every interface, class, and composable
 `XxxT<D>` that requires an iterable (`IIterable<T>` or `IBindableIterable`) other than through its default interface,
-with that type in place of `D`. Their bodies call `GetAt()` or `First()`, which the namespace header defines after the
-type, so they must only be compiled when they're called. In class templates (generic interfaces and `XxxT<D>`), they
-are ordinary members, which are only compiled when called anyway:
+with that type in place of `D`. A fast ABI class also gets them when its default interface requires the iterable, as it
+did when it listed that iterable among its required interfaces, since the class can have `GetAt` from another interface.
+Their bodies call `GetAt()` or `First()`, which the namespace header defines after the type, so they must only be
+compiled when they're called. In class templates (generic interfaces and `XxxT<D>`), they are ordinary members, which
+are only compiled when called anyway:
 
 ```cpp
 // impl/Windows.Foundation.Collections.1.h, in IVectorView<T>
