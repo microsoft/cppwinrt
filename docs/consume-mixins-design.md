@@ -336,7 +336,7 @@ inline IDependencyObject2 require_Windows_UI_Xaml_IDependencyObject2::winrt_impl
 inline auto require_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback(
     DependencyProperty const& dp, DependencyPropertyChangedCallback const& callback) const
 {
-    return winrt_impl_as().direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback(dp, callback);
+    return this->winrt_impl_as().direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback(dp, callback);
 }
 ```
 
@@ -345,12 +345,15 @@ The conversion uses `try_as_abi`, which returns null if the object doesn't imple
 in each of its forwarders (see [Forwarders: shared query vs inline query](#forwarders-shared-query-vs-inline-query)).
 A class derives from many mixins, each with its own `winrt_impl_as()`, but a forwarder's call finds its own mixin's,
 because name lookup starts in the class that the forwarder is a member of. The `winrt_impl_` prefix, used for the
-generator's other internal names, keeps it from colliding with a projected method. A forwarder of a non-generic `X`
-names `direct_X`'s method explicitly (`.direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback`), so
-that the call always reaches `X`'s own method through `X`'s pointer. Otherwise, if an interface that `X` requires had a
-method with the same name and parameters, `X`'s using-declarations (see
-[Name collisions stay ambiguous](#name-collisions-stay-ambiguous)) would make the call ambiguous. However many types
-require `X`, a TU compiles `require_X` once.
+generator's other internal names, keeps it from colliding with a projected method, and calling it through `this->`
+keeps a parameter of the forwarder from hiding it. A forwarder names `direct_X`'s method explicitly
+(`.direct_Windows_UI_Xaml_IDependencyObject2::RegisterPropertyChangedCallback`, or `.direct_..._IVector<T>::GetAt` for
+a generic `X`), so that the call always reaches `X`'s own method through `X`'s pointer. Otherwise, if an interface that
+`X` requires had a method with the same name and parameters, `X`'s using-declarations (see
+[Name collisions stay ambiguous](#name-collisions-stay-ambiguous)) would make the call ambiguous. A forwarder whose
+method has output arrays clears them before the query (`winrt::put_abi(value); return this->winrt_impl_as()...`), as a
+consume template's call clears them before `consume_general` queries, so that they are empty if the query fails.
+However many types require `X`, a TU compiles `require_X` once.
 
 ### Base classes: `base_one<D, B>` becomes `base_C`
 
@@ -613,7 +616,7 @@ mixins, and the same call is rejected the same way:
 
 ```cpp
     using impl::require_Windows_UI_Xaml_IFrameworkElement::Style;
-    using IMapControl::Style;
+    using impl::direct_Windows_UI_Xaml_Controls_Maps_IMapControl::Style;
 ```
 
 ```
@@ -646,10 +649,13 @@ header has been included: `require_Windows_UI_Xaml_IFrameworkElement::Style()` u
 defined, because `Windows.UI.Xaml.h` is included first as a parent namespace (or imported as a module), and
 `IMapControl::Style()` never is, because a namespace's definitions follow its `.1.h` and `.2.h`. So cppwinrt lists the
 members of a header's own namespace last (first in `XxxT<D>`, which follows that namespace's definitions), and an
-undeduced member never precedes a deduced one with the same signature. A collision between members of two other
-namespaces could still depend on include order, but none exists in the Windows SDK, the OS metadata, or WinUI 2.8.
-Declaring the mixins' methods with their return types would make the order irrelevant, but `auto` makes calling a
-method whose namespace header isn't included a compile error rather than a link error.
+undeduced member never precedes a deduced one with the same signature. For that, a class's using-declarations name the
+mixins that declare the members, `direct_X` and the `require_Y` of each interface that the default interface `X`
+requires, rather than `X`, whose using-declaration would bring in all of them, in an order that the class can't choose.
+A collision between members of two other namespaces could still depend on include order, but none exists in the Windows
+SDK, the OS metadata, or WinUI 2.8. Declaring the mixins' methods with their return types would make the order
+irrelevant, but `auto` makes calling a method whose namespace header isn't included a compile error rather than a link
+error.
 
 ### Events and `auto_revoke`
 
@@ -704,22 +710,25 @@ inline auto direct_Windows_UI_Xaml_IUIElement::PointerPressed(winrt::event_token
 {
     (*(abi_t<IUIElement>**)this)->remove_PointerPressed(impl::bind_in(token));
 }
-template <typename> auto require_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
+template <typename D> auto require_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke_t, Input::PointerEventHandler const& handler) const
 {
-    return winrt_impl_as().direct_Windows_UI_Xaml_IUIElement::PointerPressed(auto_revoke, handler);
+    return this->winrt_impl_as().direct_Windows_UI_Xaml_IUIElement::template PointerPressed<D>(winrt::auto_revoke, handler);
 }
 ```
 
 The `auto_revoke` overloads are member templates in both mixins, so the revoker class
 `impl::event_revoker<X, &remove_E>`, one specialization per event, is only instantiated for the events that a program
-revokes automatically, as with master. `require_X`'s doesn't use its template parameter; making both sides templates
-keeps collisions between them ambiguous. Until the consume templates are removed (see [Roadmap](#roadmap)), their
-`auto_revoke` overloads are member templates too, so that their collisions with the mixins' stay ambiguous as well. The
-template parameter is unnamed, except in the definition of `direct_X`'s overload, which constructs the revoker as the
-template parameter, so that its class is only instantiated with the overload. That one is named `D`, which no parameter
-from metadata can have while every method is also declared in a consume template `consume_X<D>`, so that the overloads
-add no name that a parameter could collide with (see #1668). Registering with `auto_revoke` through a required interface
-now queries once instead of twice; this is the only behavior change.
+revokes automatically, as with master. `direct_X`'s overload constructs the revoker as its template parameter, so the
+class is only instantiated with the overload, and `require_X`'s passes its template parameter on, so that its call depends
+on it: Clang resolves a call that doesn't depend on a template parameter where the template is defined, and would
+otherwise instantiate `direct_X`'s overload and the revoker's class to deduce the call's type, for every event of a
+required interface. Making both sides templates also keeps collisions between them ambiguous. Until the consume templates
+are removed (see [Roadmap](#roadmap)), their `auto_revoke` overloads are member templates too, so that their collisions
+with the mixins' stay ambiguous as well. The template parameter is unnamed in the declarations, and named `D` in the
+definitions, which no parameter from metadata can have while every method is also declared in a consume template
+`consume_X<D>`. `require_X`'s forwarders call `this->winrt_impl_as()` and pass `winrt::auto_revoke`, which a parameter's
+name can't hide either, so the mixins add no name that a parameter could collide with (see #1668). Registering with
+`auto_revoke` through a required interface now queries once instead of twice; this is the only behavior change.
 
 ### Generic interfaces
 

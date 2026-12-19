@@ -283,6 +283,25 @@ R"(  local               Local ^%WinDir^%\System32\WinMetadata folder
         }
     }
 
+    // An interface that another interface requires needs a require_X consume mixin, even if it's exclusive to a class
+    // (see get_consume_usage)
+    static void build_required_interfaces(cache const& c)
+    {
+        for (auto&& [ns, members] : c.namespaces())
+        {
+            for (auto&& type : members.interfaces)
+            {
+                for (auto&& impl : type.InterfaceImpl())
+                {
+                    if (impl.Interface().type() != TypeDefOrRef::TypeSpec)
+                    {
+                        settings.required_interfaces.insert(get_type_namespace_and_name(impl.Interface()));
+                    }
+                }
+            }
+        }
+    }
+
     static void remove_foundation_types(cache& c)
     {
         c.remove_type("Windows.Foundation", "DateTime");
@@ -397,6 +416,7 @@ R"(  local               Local ^%WinDir^%\System32\WinMetadata folder
             build_filters(c);
             settings.base = settings.base || (!settings.component && settings.projection_filter.empty());
             build_fastabi_cache(c);
+            build_required_interfaces(c);
 
             if (settings.verbose)
             {

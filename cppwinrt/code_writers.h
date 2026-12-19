@@ -1034,6 +1034,59 @@ namespace cppwinrt
         }
     }
 
+    // The mixins that declare an interface X's methods besides the consume template impl::consume_X<D>, which types other
+    // than interfaces still derive from when they require X: impl::direct_X, which X itself derives from, and
+    // impl::require_X, which the interfaces that require X derive from
+    enum class mixin_kind
+    {
+        direct,
+        require,
+    };
+
+    // An interface needs a require_X mixin if another interface may require it: any interface that isn't exclusive to a
+    // class, which interfaces of other winmds may require too, and any other interface that an interface requires
+    static bool has_require_mixin(TypeDef const& type)
+    {
+        return !has_attribute(type, "Windows.Foundation.Metadata", "ExclusiveToAttribute") ||
+            settings.required_interfaces.count({ type.TypeNamespace(), type.TypeName() }) != 0;
+    }
+
+    // Turns an interface's name as the writer writes it, such as "winrt::Windows::Foundation::Collections::IVector<T>",
+    // into the name of one of its mixins, such as "require_Windows_Foundation_Collections_IVector<T>"
+    static std::string get_consume_name(std::string_view const& prefix, std::string_view const& type_name)
+    {
+        auto const args = type_name.find('<');
+        auto name = type_name.substr(0, args);
+        constexpr std::string_view root{ "winrt::" };
+
+        if (name.substr(0, root.size()) == root)
+        {
+            name.remove_prefix(root.size());
+        }
+
+        std::string result{ prefix };
+
+        for (std::size_t i = 0; i < name.size(); ++i)
+        {
+            if (name[i] == ':')
+            {
+                result += '_';
+                ++i;
+            }
+            else
+            {
+                result += name[i];
+            }
+        }
+
+        if (args != std::string_view::npos)
+        {
+            result += type_name.substr(args);
+        }
+
+        return result;
+    }
+
     // An event's auto_revoke overload is a member template, so the revoker class is only instantiated for the events that a
     // program revokes automatically, and so that the same event of two interfaces that a type brings together stays
     // ambiguous, like their other members: overload resolution would prefer an ordinary member to an otherwise equal member
@@ -1338,6 +1391,70 @@ namespace cppwinrt
         }
     }
 
+    // Clears a method's output arrays as write_abi_args's put_abi() does, for require_X's forwarders (see
+    // write_require_definition). put_abi is qualified so that a parameter from metadata can't hide it.
+    static void write_require_output_arrays(writer& w, method_signature const& signature)
+    {
+        for (auto&& [param, param_signature] : signature.params())
+        {
+            if (!param.Flags().In() && get_category(param_signature->Type()) == param_category::array_type)
+            {
+                w.write("winrt::put_abi(%); ", param.Name());
+            }
+        }
+    }
+
+    // The methods of require_X call direct_X's method on the X that winrt_impl_as() queries for, which throws if the object
+    // doesn't implement X (and terminates, in a noexcept method). They name direct_X explicitly, so that a same-named member
+    // of an interface that X requires can't interfere. They call winrt_impl_as() through this->, and an auto_revoke overload
+    // passes winrt::auto_revoke qualified, so that a parameter from metadata can't hide either name. Output arrays are
+    // cleared first, as a call through a consume template clears them before it queries, so that they are empty if the
+    // query fails. An auto_revoke overload passes its template parameter, the revoker's type, to direct_X's, so that the
+    // call depends on it: Clang resolves a call that doesn't depend on a template parameter where the template is defined,
+    // and would instantiate direct_X's overload and the revoker's class to deduce the call's type, for every event, whether
+    // or not the program revokes it automatically. The parameter is named D, as in direct_X's overload.
+    static void write_require_definition(writer& w, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name)
+    {
+        auto method_name = get_name(method);
+        method_signature signature{ method };
+        auto async_types_guard = w.push_async_types(signature.is_async());
+        auto const generic = !empty(generics);
+        auto const template_head = generic ? w.write_temp("template <%> ", bind<write_generic_typenames>(generics)) : std::string{};
+        auto const template_args = generic ? w.write_temp("<%>", bind_list(", ", generics)) : std::string{};
+        auto const direct = w.write_temp("direct_%%::", type_impl_name, template_args);
+
+        auto format = R"(    %auto require_%%::%(%) const% { %return this->winrt_impl_as().%%(%); }
+)";
+
+        w.write(format,
+            generic ? template_head : std::string{ "inline " },
+            type_impl_name,
+            template_args,
+            method_name,
+            bind<write_consume_params>(signature),
+            is_noexcept(method) ? " noexcept" : "",
+            bind<write_require_output_arrays>(signature),
+            direct,
+            method_name,
+            bind<write_consume_args>(signature));
+
+        if (is_add_overload(method))
+        {
+            format = R"(    %template <typename D> auto require_%%::%(auto_revoke_t, %) const { return this->winrt_impl_as().%template %<D>(winrt::auto_revoke, %); }
+)";
+
+            w.write(format,
+                template_head,
+                type_impl_name,
+                template_args,
+                method_name,
+                bind<write_consume_params>(signature),
+                direct,
+                method_name,
+                bind<write_consume_args>(signature));
+        }
+    }
+
     static void write_consume_fast_base_definition(writer& w, MethodDef const& method, TypeDef const& class_type, TypeDef const& base_type)
     {
         auto method_name = get_name(method);
@@ -1390,11 +1507,17 @@ namespace cppwinrt
 
         auto type_namespace = type.TypeNamespace();
         auto type_impl_name = get_impl_name(type_namespace, type_name);
+        auto const require = has_require_mixin(type);
 
         for (auto&& method : type.MethodList())
         {
             write_consume_definition(w, type, method, generics, type_impl_name);
             write_direct_definition(w, type, method, generics, type_impl_name);
+
+            if (require)
+            {
+                write_require_definition(w, method, generics, type_impl_name);
+            }
         }
 
         if (!settings.fastabi)
@@ -1425,6 +1548,11 @@ namespace cppwinrt
             {
                 write_consume_definition(w, type, method, generics, type_impl_name);
                 write_direct_definition(w, type, method, generics, type_impl_name);
+
+                if (require)
+                {
+                    write_require_definition(w, method, generics, type_impl_name);
+                }
             }
         }
     }
@@ -1436,7 +1564,7 @@ namespace cppwinrt
     }
 
     // begin() and end() choose the iterator from the type that declares them: an index-based fast_iterator over it when it
-    // has GetAt, and First() otherwise. A type declares them if it is iterable or lists an iterable in impl::require<>, so
+    // has GetAt, and First() otherwise. A type declares them if it is iterable or lists a required iterable, so
     // each writer decides with the same condition as for that list. Their bodies call GetAt() or First(), which the
     // namespace header defines after the type, so they must only be compiled when they're called. The members of a class
     // template are; a type that isn't a template declares them as member templates instead. A type doesn't declare the one
@@ -1602,19 +1730,32 @@ namespace cppwinrt
     }
 
     // The members that cppwinrt adds to particular interfaces, as members of direct_X, which only the interface itself
-    // derives from, so they use the interface pointer at the object's address
-    static void write_direct_extensions(writer& w, TypeDef const& type)
+    // derives from, and of require_X. The iterator operators replace the iterator itself when it reaches the end, so only
+    // the iterator interfaces themselves have them.
+    static void write_mixin_extensions(writer& w, TypeDef const& type, mixin_kind kind)
     {
         type_name type_name(type);
 
+        // direct_X reaches X's ABI through the object's own interface pointer, and require_X through the X that its
+        // operator X() queries for, as consume_X<D> does through D
+        auto abi = [&](std::string_view const& interface_name)
+        {
+            return kind == mixin_kind::direct
+                ? w.write_temp("(*(abi_t<%>**)this)", interface_name)
+                : w.write_temp("(*(abi_t<%>**)&static_cast<% const&>(*this))", interface_name, interface_name);
+        };
+
         if (type_name == "Windows.UI.Xaml.Interop.IBindableIterator")
         {
-            // defined in base_xaml_typename.h, where IBindableIterator is complete
-            w.write(R"(
+            if (kind == mixin_kind::direct)
+            {
+                // defined in base_xaml_typename.h, where IBindableIterator is complete
+                w.write(R"(
         auto& operator++();
         auto operator*() const;
         auto operator++(int);
 )");
+            }
         }
         else if (type_name == "Windows.Storage.Streams.IBuffer")
         {
@@ -1641,7 +1782,9 @@ namespace cppwinrt
         }
         else if (type_name == "Windows.Foundation.Collections.IIterator`1")
         {
-            w.write(R"(
+            if (kind == mixin_kind::direct)
+            {
+                w.write(R"(
         auto& operator++()
         {
             if (!MoveNext())
@@ -1662,6 +1805,7 @@ namespace cppwinrt
             ++(*this);
         }
 )");
+            }
         }
         else if (type_name == "Windows.Foundation.Collections.IKeyValuePair`2")
         {
@@ -1679,13 +1823,15 @@ namespace cppwinrt
         }
         else if (type_name == "Windows.Foundation.Collections.IMapView`2")
         {
+            auto const map_view = abi("Windows::Foundation::Collections::IMapView<K, V>");
+
             w.write(R"(
         auto TryLookup(param_type<K> const& key) const
         {
             if constexpr (std::is_base_of_v<Windows::Foundation::IUnknown, V>)
             {
                 V result{ nullptr };
-                impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMapView<K, V>>**)this)->Lookup(get_abi(key), put_abi(result)));
+                impl::check_hresult_allow_bounds(%->Lookup(get_abi(key), put_abi(result)));
                 return result;
             }
             else
@@ -1693,7 +1839,7 @@ namespace cppwinrt
                 std::optional<V> result;
                 V value{ empty_value<V>() };
 
-                if (0 == impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMapView<K, V>>**)this)->Lookup(get_abi(key), put_abi(value))))
+                if (0 == impl::check_hresult_allow_bounds(%->Lookup(get_abi(key), put_abi(value))))
                 {
                     result = std::move(value);
                 }
@@ -1701,17 +1847,19 @@ namespace cppwinrt
                 return result;
             }
         }
-)");
+)", map_view, map_view);
         }
         else if (type_name == "Windows.Foundation.Collections.IMap`2")
         {
+            auto const map = abi("Windows::Foundation::Collections::IMap<K, V>");
+
             w.write(R"(
         auto TryLookup(param_type<K> const& key) const
         {
             if constexpr (std::is_base_of_v<Windows::Foundation::IUnknown, V>)
             {
                 V result{ nullptr };
-                impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMap<K, V>>**)this)->Lookup(get_abi(key), put_abi(result)));
+                impl::check_hresult_allow_bounds(%->Lookup(get_abi(key), put_abi(result)));
                 return result;
             }
             else
@@ -1719,7 +1867,7 @@ namespace cppwinrt
                 std::optional<V> result;
                 V value{ empty_value<V>() };
 
-                if (0 == impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMap<K, V>>**)this)->Lookup(get_abi(key), put_abi(value))))
+                if (0 == impl::check_hresult_allow_bounds(%->Lookup(get_abi(key), put_abi(value))))
                 {
                     result = std::move(value);
                 }
@@ -1730,9 +1878,9 @@ namespace cppwinrt
 
         auto TryRemove(param_type<K> const& key) const
         {
-            return 0 == impl::check_hresult_allow_bounds((*(abi_t<Windows::Foundation::Collections::IMap<K, V>>**)this)->Remove(get_abi(key)));
+            return 0 == impl::check_hresult_allow_bounds(%->Remove(get_abi(key)));
         }
-)");
+)", map, map, map);
         }
         else if (type_name == "Windows.Foundation.IAsyncAction" || type_name == "Windows.Foundation.IAsyncOperation`1" ||
             type_name == "Windows.Foundation.IAsyncActionWithProgress`1" || type_name == "Windows.Foundation.IAsyncOperationWithProgress`2")
@@ -1840,7 +1988,7 @@ namespace cppwinrt
                 impl_name,
                 bind_each<write_consume_declaration>(type.MethodList()),
                 bind<write_fast_consume_declarations>(type),
-                bind<write_direct_extensions>(type));
+                bind<write_mixin_extensions>(type, mixin_kind::direct));
         }
         else
         {
@@ -1873,8 +2021,71 @@ namespace cppwinrt
                 impl_name,
                 bind_each<write_consume_declaration>(type.MethodList()),
                 bind<write_fast_consume_declarations>(type),
-                bind<write_direct_extensions>(type));
+                bind<write_mixin_extensions>(type, mixin_kind::direct));
         }
+
+        if (has_require_mixin(type))
+        {
+            auto const template_head = empty(generics) ? std::string{} : w.write_temp("    template <%>\n", bind<write_generic_typenames>(generics));
+
+            auto format = R"(%    struct require_%
+    {
+        operator %() const noexcept;
+%%%    private:
+        % winrt_impl_as() const;
+    };
+)";
+
+            w.write(format,
+                template_head,
+                impl_name,
+                type,
+                bind_each<write_consume_declaration>(type.MethodList()),
+                bind<write_fast_consume_declarations>(type),
+                bind<write_mixin_extensions>(type, mixin_kind::require),
+                type);
+        }
+    }
+
+    // operator X() and winrt_impl_as() of require_X, defined once X is complete. operator X() returns null if the object
+    // doesn't implement X; winrt_impl_as(), which the methods call, throws instead.
+    static void write_require_queries(writer& w, TypeDef const& type)
+    {
+        if (!has_require_mixin(type))
+        {
+            return;
+        }
+
+        auto generics = type.GenericParam();
+        auto guard{ w.push_generic_params(generics) };
+        auto type_name = type.TypeName();
+
+        if (!empty(generics))
+        {
+            type_name = remove_tick(type_name);
+        }
+
+        auto const impl_name = get_impl_name(type.TypeNamespace(), type_name);
+        auto const template_prefix = empty(generics) ? std::string{ "inline " } : w.write_temp("template <%> ", bind<write_generic_typenames>(generics));
+        auto const template_args = empty(generics) ? std::string{} : w.write_temp("<%>", bind_list(", ", generics));
+
+        auto format = R"(    %require_%%::operator %() const noexcept { return { impl::try_as_abi<%>(*(void* const*)this, impl::guid_v<%>), take_ownership_from_abi }; }
+    %% require_%%::winrt_impl_as() const { return { impl::as_abi<%>(*(void* const*)this, impl::guid_v<%>), take_ownership_from_abi }; }
+)";
+
+        w.write(format,
+            template_prefix,
+            impl_name,
+            template_args,
+            type,
+            type,
+            type,
+            template_prefix,
+            type,
+            impl_name,
+            template_args,
+            type,
+            type);
     }
 
     static void write_produce_params(writer& w, method_signature const& signature)
@@ -2699,21 +2910,13 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
 
     static void write_interface_requires(writer& w, TypeDef const& type)
     {
-        auto interfaces = get_interfaces(w, type);
+        auto separator = ",\n        impl::";
 
-        if (interfaces.empty())
+        for (auto&& [name, info] : get_interfaces(w, type))
         {
-            return;
+            w.write("%%", separator, get_consume_name("require_", name));
+            separator = ", impl::";
         }
-
-        w.write(",\n        impl::require<%", type);
-
-        for (auto&& [name, info] : interfaces)
-        {
-            w.write(", %", name);
-        }
-
-        w.write('>');
     }
 
     static void write_interface_iterable(writer& w, TypeDef const& type, std::string_view const& self)
@@ -2736,13 +2939,19 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         auto type_name = type.TypeName();
         auto interfaces_plus_self = get_interfaces(w, type);
         interfaces_plus_self.emplace_back(type_name, interface_info{ type });
-        std::map<std::string_view, std::set<std::string>> method_usage;
+
+        // When interfaces declare members with the same name and parameters, MSVC (14.52 and later) rejects a type whose
+        // using-declaration of one with a deduced return type follows that of one whose return type isn't deduced yet
+        // (C3779, https://developercommunity.visualstudio.com/t/MSVC-C3779-on-same-signature-base-using-/11194107).
+        // Return types are deduced from definitions, and this namespace's definitions follow its interfaces, so members
+        // from its own interfaces are listed last.
+        std::map<std::string_view, std::set<std::pair<bool, std::string>>> method_usage;
 
         for (auto&& [interface_name, info] : interfaces_plus_self)
         {
             for (auto&& method : info.type.MethodList())
             {
-                method_usage[get_name(method)].insert(interface_name);
+                method_usage[get_name(method)].insert({ info.type.TypeNamespace() == w.type_namespace, interface_name });
             }
         }
 
@@ -2758,21 +2967,11 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
                 continue;
             }
 
-            for (auto&& interface_name : interfaces)
+            for (auto&& [own_namespace, interface_name] : interfaces)
             {
-                if (interface_name == type_name)
-                {
-                    w.write("        using impl::%::%;\n",
-                        self,
-                        method_name);
-                }
-                else
-                {
-                    w.write("        using impl::consume_t<%, %>::%;\n",
-                        type_name,
-                        interface_name,
-                        method_name);
-                }
+                w.write("        using impl::%::%;\n",
+                    interface_name == type_name ? self : get_consume_name("require_", interface_name),
+                    method_name);
             }
         }
     }
@@ -2782,51 +2981,55 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         auto type_name = type.TypeName();
         auto default_interface = get_default_interface(type);
         auto default_interface_name = w.write_temp("%", default_interface);
-        std::map<std::string_view, std::set<std::string>> method_usage;
+
+        // A name that the class gets from more than one interface needs a using-declaration for each base that declares it.
+        // The default interface X counts as one interface, since it merges the members of the interfaces it requires itself,
+        // but the using-declarations name the mixins that declare those members, direct_X and the require_Y of each interface
+        // Y that X requires, so that they can be ordered as in write_interface_usings: members whose return types may already
+        // be deduced first, which are those of the mixins of other namespaces' interfaces. The class gets the members of its
+        // other interfaces from consume templates, which aren't deduced before the class is defined, so they are listed with
+        // the members of this namespace's interfaces.
+        struct member_usage
+        {
+            std::set<std::string> interfaces;
+            std::set<std::pair<bool, std::string>> bases;
+        };
+
+        std::map<std::string_view, member_usage> method_usage;
 
         for (auto&& [interface_name, info] : get_interfaces(w, type))
         {
-            if (!info.is_protected && !info.overridable)
-            {
-                if (info.defaulted && !info.base)
-                {
-                    for (auto&& method : info.type.MethodList())
-                    {
-                        method_usage[get_name(method)].insert(default_interface_name);
-                    }
-                }
-                else
-                {
-                    for (auto&& method : info.type.MethodList())
-                    {
-                        method_usage[get_name(method)].insert(interface_name);
-                    }
-                }
-            }
-        }
-
-        for (auto&& [method_name, interfaces] : method_usage)
-        {
-            if (interfaces.size() <= 1)
+            if (info.is_protected || info.overridable)
             {
                 continue;
             }
 
-            for (auto&& interface_name : interfaces)
+            auto const through_default = info.defaulted && !info.base;
+            auto const base = through_default
+                ? get_consume_name(interface_name == default_interface_name ? "direct_" : "require_", interface_name)
+                : w.write_temp("consume_t<%, %>", type_name, interface_name);
+            auto const never_deduced = !through_default || info.type.TypeNamespace() == w.type_namespace;
+
+            for (auto&& method : info.type.MethodList())
             {
-                if (default_interface_name == interface_name)
-                {
-                    w.write("        using %::%;\n",
-                        interface_name,
-                        method_name);
-                }
-                else
-                {
-                    w.write("        using impl::consume_t<%, %>::%;\n",
-                        type_name,
-                        interface_name,
-                        method_name);
-                }
+                auto& usage = method_usage[get_name(method)];
+                usage.interfaces.insert(through_default ? default_interface_name : interface_name);
+                usage.bases.insert({ never_deduced, base });
+            }
+        }
+
+        for (auto&& [method_name, usage] : method_usage)
+        {
+            if (usage.interfaces.size() <= 1)
+            {
+                continue;
+            }
+
+            for (auto&& [never_deduced, base] : usage.bases)
+            {
+                w.write("        using impl::%::%;\n",
+                    base,
+                    method_name);
             }
         }
     }
