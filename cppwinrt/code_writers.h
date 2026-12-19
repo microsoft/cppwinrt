@@ -1409,7 +1409,10 @@ namespace cppwinrt
     // of an interface that X requires can't interfere. They call winrt_impl_as() through this->, and an auto_revoke overload
     // passes winrt::auto_revoke qualified, so that a parameter from metadata can't hide either name. Output arrays are
     // cleared first, as a call through a consume template clears them before it queries, so that they are empty if the
-    // query fails.
+    // query fails. An auto_revoke overload passes its template parameter, the revoker's type, to direct_X's, so that the
+    // call depends on it: Clang resolves a call that doesn't depend on a template parameter where the template is defined,
+    // and would instantiate direct_X's overload and the revoker's class to deduce the call's type, for every event, whether
+    // or not the program revokes it automatically. The parameter is named D, as in direct_X's overload.
     static void write_require_definition(writer& w, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name)
     {
         auto method_name = get_name(method);
@@ -1437,7 +1440,7 @@ namespace cppwinrt
 
         if (is_add_overload(method))
         {
-            format = R"(    %template <typename> auto require_%%::%(auto_revoke_t, %) const { return this->winrt_impl_as().%%(winrt::auto_revoke, %); }
+            format = R"(    %template <typename D> auto require_%%::%(auto_revoke_t, %) const { return this->winrt_impl_as().%template %<D>(winrt::auto_revoke, %); }
 )";
 
             w.write(format,
