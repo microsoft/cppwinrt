@@ -299,6 +299,7 @@ namespace Component
 
     runtimeclass CustomBase;
     runtimeclass CustomDerived;
+    runtimeclass CustomNested;
 
     [version(1.0), uuid(c0f867fc-c8a8-49ff-b327-81dc306695ff), exclusiveto(CustomBase)]
     interface ICustomBase : IInspectable
@@ -312,5 +313,20 @@ namespace Component
     runtimeclass CustomBase : Composable.Base
     {
         [default] interface ICustomBase;
+    };
+
+    [version(1.0), uuid(2fd7c11b-d3ab-4a4b-94a4-26544a25244b), exclusiveto(CustomNested)]
+    interface ICustomNested : IInspectable
+    {
+        HRESULT CallVirtualMethod([out, retval] HSTRING* value);
+    };
+
+    // Lists a nested implements type, whose root holds the composed Composable.Base
+    [version(1.0), activatable(1.0)]
+    [threading(both)]
+    [marshaling_behavior(agile)]
+    runtimeclass CustomNested : Composable.Base
+    {
+        [default] interface ICustomNested;
     };
 }
