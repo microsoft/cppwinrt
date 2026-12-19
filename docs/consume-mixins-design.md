@@ -1014,12 +1014,13 @@ check that layout too, and the call does nothing for an implementation type with
 The protected interfaces are protected bases of the aggregate, so derived types can call them and other code can't. No
 friend declarations are needed, because the mixins don't cast to `D`. A component type whose base class is outside the
 component, such as `MainPage : Page`, passes `impl::composing_mixins<impl::composable_Base>` the same way, instead of
-listing the base's interfaces, base classes, and overridable defaults in its generated `_base`. If the base class has
-interfaces that feature staging always disables (`[feature]` with `AlwaysDisabled`, unless cppwinrt runs with
-`-ignore_velocity`), the component doesn't implement or expose them, so its `.g.h` defines its own aggregate,
-`Type_mixins`, without them. `IXxxOverridesT<D>` is still generated for source compatibility (see
-[Compatibility](#compatibility)), but `XxxT<D>` no longer uses it. Object layout is unchanged, except that an
-implementation type that lists a nested implements type holds the mixins' reference to the inner object.
+listing the base's interfaces, base classes, and overridable defaults in its generated `_base`, whose constructors call
+`copy_composing_inner` as `XxxT<D>`'s do. If the base class has interfaces that feature staging always disables
+(`[feature]` with `AlwaysDisabled`, unless cppwinrt runs with `-ignore_velocity`), the component doesn't implement or
+expose them, so its `.g.h` defines its own aggregate, `Type_mixins`, without them. `IXxxOverridesT<D>` is still
+generated for source compatibility (see [Compatibility](#compatibility)), but `XxxT<D>` no longer uses it. Object layout
+is unchanged, except that an implementation type that lists a nested implements type holds the mixins' reference to the
+inner object.
 
 The aggregate needs `WINRT_IMPL_EMPTY_BASES` to keep all of its mixins at offset 0; the composing outer, whose only
 empty base is the aggregate, doesn't, but carries it too, on the primary template as well, because MSVC ignores
