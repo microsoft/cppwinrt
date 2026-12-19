@@ -28,4 +28,13 @@ namespace test_component_derived
 
         void CallEnabledMembers();
     }
+
+    // Derives from a class whose overridable interface requires an interface that isn't exclusive to the class (see
+    // test_component_base.OverridesRequiredBase)
+    runtimeclass OverridesRequiredDerived : test_component_base.OverridesRequiredBase
+    {
+        OverridesRequiredDerived();
+
+        String CallDefaults();
+    }
 }

@@ -42,4 +42,41 @@ namespace test_component_base
             protected void DisabledProtected();
         }
     }
+
+    // A composable class whose overridable interface requires an interface that isn't exclusive to the class, which the
+    // class then implements as overridable too, so that the implementation types deriving from it get default
+    // implementations of its members as well (see test_component_derived.OverridesRequiredDerived). Classic IDL is the
+    // only way to declare such an interface.
+    [version(1), uuid(8E5559AE-CF4D-4AE8-A4AD-CC2B4C3276CE)]
+    interface IOverridesRequired
+    {
+        String RequiredMethod();
+    }
+
+    runtimeclass OverridesRequiredBase;
+
+    [version(1), uuid(9DABB9C9-9BAD-4DB2-BBDE-AAC8B0A3DB20), exclusiveto(OverridesRequiredBase)]
+    interface IOverridesRequiredBase
+    {
+        String BaseMethod();
+    }
+
+    [version(1), uuid(A80FCBB2-C609-44C9-A9D0-ED026D68FD6F), exclusiveto(OverridesRequiredBase)]
+    interface IOverridesRequiredBaseOverrides requires IOverridesRequired
+    {
+        String OverridableMethod();
+    }
+
+    [version(1), uuid(4D655089-22F9-4E75-8478-98591EE81364), exclusiveto(OverridesRequiredBase)]
+    interface IOverridesRequiredBaseFactory
+    {
+        OverridesRequiredBase CreateInstance(Object baseInterface, out Object innerInterface);
+    }
+
+    [version(1), composable(IOverridesRequiredBaseFactory, public, 1), threading(both), marshaling_behavior(agile)]
+    runtimeclass OverridesRequiredBase
+    {
+        [default] interface IOverridesRequiredBase;
+        [overridable] interface IOverridesRequiredBaseOverrides;
+    }
 }

@@ -274,3 +274,99 @@ TEST_CASE("Composable other bases")
         REQUIRE(self->CallOverridableMethod() == Base_OverridableMethod);
     }
 }
+
+namespace
+{
+    // A nested implements type in the implements list gives the implementation type its root, and so m_inner
+    struct NestedStringable : implements<NestedStringable, IStringable, composing>
+    {
+        hstring ToString() const
+        {
+            return L"NestedStringable";
+        }
+    };
+
+    struct NestedBase : BaseT<NestedBase, NestedStringable>
+    {
+        hstring OverridableMethod() const
+        {
+            return L"NestedBase=>" + BaseT<NestedBase, NestedStringable>::OverridableMethod();
+        }
+
+        int32_t CallProtectedMethod()
+        {
+            return ProtectedMethod();
+        }
+
+        void ResetInner()
+        {
+            this->m_inner = nullptr;
+        }
+    };
+
+    // BaseT<D> names its overridable interfaces, as when IBaseOverridesT<D> provided their default implementations
+    static_assert(std::is_same_v<Foo::IBaseOverrides, IBaseOverrides>);
+    static_assert(std::is_same_v<NestedBase::IBaseOverrides, IBaseOverrides>);
+
+    // An implementation type can list another one that composes a different class through its own nested implements
+    // type. Both constructors create their inner object into the same m_inner, so the later one gives the mixins of both
+    // layers its inner object, as when each layer reached the composed object through m_inner. XAML can't run here, so
+    // make<> only instantiates the constructors.
+    struct NestedTemplateSelector :
+        winrt::Windows::UI::Xaml::Controls::DataTemplateSelectorT<NestedTemplateSelector, NestedStringable>
+    {
+    };
+
+    struct DoublyNestedStyleSelector :
+        winrt::Windows::UI::Xaml::Controls::StyleSelectorT<DoublyNestedStyleSelector, NestedTemplateSelector>
+    {
+    };
+
+    static_assert(!std::is_void_v<decltype(make<DoublyNestedStyleSelector>())>);
+}
+
+TEST_CASE("Composable nested implements")
+{
+    // The members that BaseT<D> provides reach the composed object, which the nested implements type's root holds
+    auto self = make_self<NestedBase>();
+    REQUIRE(self->VirtualMethod() == Base_VirtualMethod);
+    REQUIRE(self->CallOverridableMethod() == std::wstring(L"NestedBase=>") + Base_OverridableMethod.data());
+    REQUIRE(self->OverridableVirtualMethod() == Base_OverridableVirtualMethod);
+    REQUIRE(self->CallProtectedMethod() == Base_ProtectedMethod);
+
+    Base base = *self;
+    REQUIRE(base.CallOverridableMethod() == std::wstring(L"NestedBase=>") + Base_OverridableMethod.data());
+    REQUIRE(base.as<IStringable>().ToString() == L"NestedStringable");
+
+    // The mixins hold a reference of their own to the composed object, so they don't reach a released object if
+    // m_inner is reset
+    self->ResetInner();
+    REQUIRE(self->VirtualMethod() == Base_VirtualMethod);
+}
+
+namespace
+{
+    // Requiring's overridable interface requires IRequired, so these get its default implementation as well
+    struct RequiringDefaults : RequiringT<RequiringDefaults>
+    {
+    };
+
+    struct RequiringOverride : RequiringT<RequiringOverride>
+    {
+        hstring RequiredMethod() const
+        {
+            return L"RequiringOverride=>" + RequiringT<RequiringOverride>::RequiredMethod();
+        }
+    };
+}
+
+TEST_CASE("Composable required overridable interface")
+{
+    // Requiring calls the outer object's IRequired, whose default implementation calls Requiring's own
+    auto defaults = make_self<RequiringDefaults>();
+    REQUIRE(defaults->RequiredMethod() == L"Requiring::RequiredMethod");
+    REQUIRE(defaults->CallRequiredMethod() == L"Requiring::RequiredMethod");
+
+    auto overriding = make_self<RequiringOverride>();
+    REQUIRE(overriding->CallRequiredMethod() == L"RequiringOverride=>Requiring::RequiredMethod");
+}

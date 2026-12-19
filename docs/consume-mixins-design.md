@@ -570,7 +570,9 @@ them. It decides this from metadata, without knowing which headers a consumer wi
   default interfaces);
 - statics and factory interfaces, which classes reach through `call_factory` rather than as required interfaces, get
   only `direct_X`, unless another interface requires them (`IFooStatics2` may require `IFooStatics`);
-- an overridable interface gets `overrides_X` (see [Composable implementation types](#composable-implementation-types));
+- an overridable interface gets `overrides_X`, and so does an interface that a class's overridable interface requires,
+  which the class implements as overridable too, even if it isn't exclusive to the class (see
+  [Composable implementation types](#composable-implementation-types));
 - a class that has a default interface and isn't sealed gets `base_C`.
 
 Emitting `require_X` for every interface instead adds about 15% to the header cost of the XAML closure (see
@@ -976,16 +978,38 @@ struct WINRT_IMPL_EMPTY_BASES root_implements_composing_outer<true, Mixins> : ro
 `root_implements_composing_outer<true, void>` is the former `<true>` specialization, whose only member is `m_inner`. `M`
 is an empty base at the same address, so the mixins' `*(void* const*)this` reads `m_inner`, and the forwarders query
 the inner object, as before. `overrides_X` replaces `IXxxOverridesT<D>`, with forwarders that call the inner object's
-implementation, through `overrides_X`'s own private `winrt_impl_as()`:
+implementation, through `overrides_X`'s own private `winrt_impl_as()`, and it names its interface, as
+`IXxxOverridesT<D>` did, so that `ButtonT<D>::IFrameworkElementOverrides` still names `IFrameworkElementOverrides`:
 
 ```cpp
+// impl/Windows.UI.Xaml.Controls.0.h
+struct overrides_Windows_UI_Xaml_Controls_IContentControlOverrides
+{
+    using IContentControlOverrides = winrt::Windows::UI::Xaml::Controls::IContentControlOverrides;
+    auto OnContentChanged(winrt::Windows::Foundation::IInspectable const& oldContent, winrt::Windows::Foundation::IInspectable const& newContent) const;
+    // ... the interface's other methods
+private:
+    winrt::Windows::UI::Xaml::Controls::IContentControlOverrides winrt_impl_as() const;
+};
+
 // Windows.UI.Xaml.Controls.h
 inline auto overrides_Windows_UI_Xaml_Controls_IContentControlOverrides::OnContentChanged(
     IInspectable const& oldContent, IInspectable const& newContent) const
 {
-    return winrt_impl_as().direct_Windows_UI_Xaml_Controls_IContentControlOverrides::OnContentChanged(oldContent, newContent);
+    return this->winrt_impl_as().direct_Windows_UI_Xaml_Controls_IContentControlOverrides::OnContentChanged(oldContent, newContent);
 }
 ```
+
+An implementation type can list a nested implements type in `XxxT<D, I...>`, such as `ButtonT<D, Common>`, where `Common`
+derives from `implements<Common, ..., composing>`. Its `implements` then gets its root, and so `m_inner`, from `Common`,
+whose composing outer doesn't have the class's mixins, so it derives from `composing_nested<Common, M>` instead, which
+adds `composing_inner_mixins<M>`: `M` over a reference of its own to the inner object, which `XxxT<D>`'s constructors
+set with `impl::copy_composing_inner(*this, this->m_inner)` once they've created the inner object. It's a reference
+rather than a copy of the pointer, so that the mixins can't reach a released object if code resets `m_inner`, which
+cppwinrt never does. If the nested type is itself an implementation type that composes another class through a nested
+type of its own, each constructor gives the mixins of its layer and of the layers below it the inner object that it
+created, so they all reach the one that `m_inner` holds last, as when each layer queried `m_inner`. Static assertions
+check that layout too, and the call does nothing for an implementation type without a nested implements type.
 
 The protected interfaces are protected bases of the aggregate, so derived types can call them and other code can't. No
 friend declarations are needed, because the mixins don't cast to `D`. A component type whose base class is outside the
@@ -993,8 +1017,9 @@ component, such as `MainPage : Page`, passes `impl::composing_mixins<impl::compo
 listing the base's interfaces, base classes, and overridable defaults in its generated `_base`. If the base class has
 interfaces that feature staging always disables (`[feature]` with `AlwaysDisabled`, unless cppwinrt runs with
 `-ignore_velocity`), the component doesn't implement or expose them, so its `.g.h` defines its own aggregate,
-`Type_mixins`, without them. `IXxxOverridesT<D>` is still generated for source compatibility, but `XxxT<D>` no longer
-uses it. Object layout is unchanged.
+`Type_mixins`, without them. `IXxxOverridesT<D>` is still generated for source compatibility (see
+[Compatibility](#compatibility)), but `XxxT<D>` no longer uses it. Object layout is unchanged, except that an
+implementation type that lists a nested implements type holds the mixins' reference to the inner object.
 
 The aggregate needs `WINRT_IMPL_EMPTY_BASES` to keep all of its mixins at offset 0; the composing outer, whose only
 empty base is the aggregate, doesn't, but carries it too, on the primary template as well, because MSVC ignores
@@ -1690,7 +1715,12 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
   overloads). `begin()` and `end()` of runtime classes and non-generic interfaces are member templates, so taking their
   address needs an empty template argument list, as in `&JsonArray::begin<>`. The implementation type of a composable
   iterable class named `begin` or `end` doesn't get the member of that name.
-- **ABI and layout.** Unchanged: projected objects are one pointer; implementation types keep their size.
+- **ABI and layout.** Unchanged: projected objects are one pointer; implementation types keep their size, except that
+  one that composes a class and lists a nested implements type holds one more pointer (see
+  [Composable implementation types](#composable-implementation-types)).
+- **Kept only for source compatibility.** `IXxxOverridesT<D>`, which nothing that cppwinrt generates uses any more,
+  `overrides_X`'s alias of its interface, and `composing_nested`, for nested implements types; #1671 tracks removing
+  them in 4.0.
 - **Internals.** `impl::consume`, `impl::consume_t`, `impl::require`, `impl::require_one`, `impl::base`,
   `impl::base_one`, `impl::consume_general`, `impl::consume_noexcept`, and `impl::consume_noexcept_remove_overload` are
   removed; code that names them (such as `test/old_tests/UnitTests/casts.cpp`) must use the new names.

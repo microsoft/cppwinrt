@@ -458,6 +458,7 @@
     <ClCompile Include="Generated Files\module.g.cpp" />
     <ClCompile Include="Nested.HierarchyC.cpp" />
     <ClCompile Include="Nested.HierarchyD.cpp" />
+    <ClCompile Include="OverridesRequiredDerived.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
@@ -466,6 +467,7 @@
   <ItemGroup>
     <ClInclude Include="Nested.HierarchyC.h" />
     <ClInclude Include="Nested.HierarchyD.h" />
+    <ClInclude Include="OverridesRequiredDerived.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="VelocityDerived.h" />
   </ItemGroup>

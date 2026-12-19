@@ -173,13 +173,33 @@ WINRT_EXPORT namespace winrt::impl
             "Duplicate nested implements found");
     };
 
+    template <typename... I>
+    struct find_composing_mixins;
+
+    template <typename Nested, typename Mixins>
+    struct composing_nested;
+
+    // A nested implements type is the base of the implements that lists it, unless the list also passes a composable
+    // class's mixins, which the nested type's composing outer doesn't have (see composing_nested)
+    template <typename Nested, typename Mixins>
+    struct nested_implements_base
+    {
+        using type = composing_nested<Nested, Mixins>;
+    };
+
+    template <typename Nested>
+    struct nested_implements_base<Nested, void>
+    {
+        using type = Nested;
+    };
+
     template <typename D, typename Dummy = std::void_t<>, typename... I>
     struct base_implements_impl
         : impl::identity<root_implements<D, I...>> {};
 
     template <typename D, typename... I>
     struct base_implements_impl<D, std::void_t<typename nested_implements<I...>::type>, I...>
-        : nested_implements<I...> {};
+        : nested_implements_base<typename nested_implements<I...>::type, typename find_composing_mixins<I...>::type> {};
 
     template <typename D, typename... I>
     using base_implements = base_implements_impl<D, void, I...>;
@@ -789,7 +809,29 @@ WINRT_EXPORT namespace winrt::impl
         std::atomic<std::uint32_t> m_weak{ 1 };
     };
 
-    template <bool>
+    // An implementation type composing a projected class lists composing_mixins<M> in its implements list, where M is the
+    // class's impl::composable_C (generated with the class), which derives from the class's mixins. M becomes an empty base
+    // of the composing outer, at the address of m_inner, so the mixins reach the inner object without knowing the
+    // implementation type.
+    template <typename Mixins>
+    struct composing_mixins : marker {};
+
+    template <typename... I>
+    struct find_composing_mixins
+    {
+        using type = void;
+    };
+
+    template <typename Mixins, typename... I>
+    struct find_composing_mixins<composing_mixins<Mixins>, I...>
+    {
+        using type = Mixins;
+    };
+
+    template <typename T, typename... I>
+    struct find_composing_mixins<T, I...> : find_composing_mixins<I...> {};
+
+    template <bool, typename Mixins = void>
     struct WINRT_IMPL_EMPTY_BASES root_implements_composing_outer
     {
     protected:
@@ -798,7 +840,7 @@ WINRT_EXPORT namespace winrt::impl
     };
 
     template <>
-    struct WINRT_IMPL_EMPTY_BASES root_implements_composing_outer<true>
+    struct WINRT_IMPL_EMPTY_BASES root_implements_composing_outer<true, void>
     {
         template <typename Qi>
         auto try_as() const noexcept
@@ -825,6 +867,89 @@ WINRT_EXPORT namespace winrt::impl
             return m_inner.try_as_with_reason<Qi>(code);
         }
     };
+
+    // MSVC applies WINRT_IMPL_EMPTY_BASES to a partial specialization only if the primary template declares it too
+    template <typename Mixins>
+    struct WINRT_IMPL_EMPTY_BASES root_implements_composing_outer<true, Mixins> : root_implements_composing_outer<true, void>, Mixins
+    {
+    protected:
+        root_implements_composing_outer() noexcept
+        {
+            // The mixins read the inner object's pointer at their own address (*(void* const*)this), which is only correct
+            // if they all share the address of m_inner, so a layout that breaks this is a build error. The bases of the
+            // implementation type don't matter: this subobject has the same layout wherever it is placed.
+            static_assert(std::is_empty_v<Mixins> && sizeof(Mixins) == 1,
+                "The mixins of a composable class must be stateless and all at offset 0.");
+            // A standard-layout class has its first member and all of its base class subobjects at its own address.
+            static_assert(std::is_standard_layout_v<root_implements_composing_outer>,
+                "The mixins of a composable class must share the address of the composed object.");
+            // Without __declspec(empty_bases) (WINRT_IMPL_EMPTY_BASES), MSVC doesn't place several empty bases at the
+            // same address, and any other state could move m_inner, so the outer must be no larger than m_inner.
+            static_assert(sizeof(root_implements_composing_outer) == sizeof(Windows::Foundation::IInspectable),
+                "The composing outer must hold nothing but the composed object.");
+        }
+    };
+
+    // An implementation type that composes a projected class gets its root, and so m_inner, from a nested implements type
+    // when it lists one, such as Common in XxxT<D, Common>, where Common derives from implements<Common, ..., composing>.
+    // That root's composing outer doesn't have the class's mixins, so the implements derives from composing_nested
+    // instead, whose composing_inner_mixins places them over a reference of their own to the inner object, which
+    // XxxT<D>'s constructors set with copy_composing_inner once they've created the inner object. It's a reference rather
+    // than a copy of the pointer so that the mixins can't reach a released object if code resets m_inner.
+    struct composing_inner_copy
+    {
+    protected:
+        Windows::Foundation::IInspectable m_inner_copy;
+    };
+
+    template <typename Mixins>
+    struct WINRT_IMPL_EMPTY_BASES composing_inner_mixins : Mixins, composing_inner_copy
+    {
+    protected:
+        composing_inner_mixins() noexcept
+        {
+            // As in root_implements_composing_outer<true, Mixins>, with the mixins' own reference in place of m_inner
+            static_assert(std::is_empty_v<Mixins> && sizeof(Mixins) == 1,
+                "The mixins of a composable class must be stateless and all at offset 0.");
+            static_assert(std::is_standard_layout_v<composing_inner_mixins>,
+                "The mixins of a composable class must share the address of the composed object's pointer.");
+            static_assert(sizeof(composing_inner_mixins) == sizeof(void*),
+                "The mixins of a composable class must hold nothing but the composed object's pointer.");
+        }
+    };
+
+    template <typename Nested, typename Mixins>
+    struct composing_nested : Nested, composing_inner_mixins<Mixins>
+    {
+        using Nested::Nested;
+
+    protected:
+        // The nested type can itself be an implementation type that composes a class through another nested type, so
+        // each layer's constructor gives its own mixins and those of the layers below it the inner object that m_inner
+        // now holds, as when every layer reached the composed object through m_inner. A call through the implementation
+        // type finds the outermost layer's function, which hides the others.
+        void winrt_impl_copy_composing_inner(Windows::Foundation::IInspectable const& inner) noexcept
+        {
+            this->composing_inner_mixins<Mixins>::m_inner_copy = inner;
+
+            if constexpr (std::is_base_of_v<composing_inner_copy, Nested>)
+            {
+                Nested::winrt_impl_copy_composing_inner(inner);
+            }
+        }
+
+        template <typename T>
+        friend void copy_composing_inner(T& outer, Windows::Foundation::IInspectable const& inner) noexcept;
+    };
+
+    template <typename T>
+    void copy_composing_inner(T& outer, Windows::Foundation::IInspectable const& inner) noexcept
+    {
+        if constexpr (std::is_base_of_v<composing_inner_copy, T>)
+        {
+            outer.winrt_impl_copy_composing_inner(inner);
+        }
+    }
 
     template <typename D, bool>
     struct WINRT_IMPL_EMPTY_BASES root_implements_composable_inner
@@ -853,7 +978,7 @@ WINRT_EXPORT namespace winrt::impl
 
     template <typename D, typename... I>
     struct WINRT_IMPL_NOVTABLE root_implements
-        : root_implements_composing_outer<std::disjunction_v<std::is_same<composing, I>...>>
+        : root_implements_composing_outer<std::disjunction_v<std::is_same<composing, I>...>, typename find_composing_mixins<I...>::type>
         , root_implements_composable_inner<D, std::disjunction_v<std::is_same<composable, I>...>>
         , module_lock_updater<!std::disjunction_v<std::is_same<no_module_lock, I>...>>
     {

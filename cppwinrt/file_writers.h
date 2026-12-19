@@ -147,10 +147,10 @@ namespace cppwinrt
             auto wrap_type = wrap_type_namespace(w, ns);
             w.write_each<write_interface>(members.interfaces);
         }
-        if (std::any_of(members.interfaces.begin(), members.interfaces.end(), has_require_mixin))
+        if (std::any_of(members.interfaces.begin(), members.interfaces.end(), has_mixin_queries))
         {
             auto wrap_impl = wrap_impl_namespace(w);
-            w.write_each<write_require_queries>(members.interfaces);
+            w.write_each<write_mixin_queries>(members.interfaces);
         }
         write_namespace_special_1(w, ns);
 
@@ -230,6 +230,7 @@ namespace cppwinrt
             w.write_each<write_delegate_implementation>(members.delegates);
             w.write_each<write_produce>(members.interfaces, c);
             w.write_each<write_dispatch_overridable>(members.classes);
+            w.write_each<write_composable_mixins>(members.classes);
         }
         {
             auto wrap_type = wrap_type_namespace(w, ns);

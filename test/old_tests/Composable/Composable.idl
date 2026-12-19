@@ -79,6 +79,43 @@ namespace Composable
         [default] interface IDerived;
     };
 
+    // A composable class whose overridable interface requires an interface that isn't exclusive to the class, which the
+    // class then implements as overridable too
+    runtimeclass Requiring;
+
+    [version(1.0), uuid(5b414c3c-a5d9-427d-8c6b-06a4e26c020d)]
+    interface IRequired : IInspectable
+    {
+        HRESULT RequiredMethod([out, retval] HSTRING* value);
+    };
+
+    [version(1.0), uuid(8f4bcb91-9541-4c53-bfcb-2b4e25366c0b), exclusiveto(Requiring)]
+    interface IRequiring : IInspectable
+    {
+        HRESULT CallRequiredMethod([out, retval] HSTRING* value);
+    };
+
+    [version(1.0), uuid(9fc4af1f-58fe-451c-ba24-06a35162a922), exclusiveto(Requiring)]
+    interface IRequiringOverrides : IInspectable requires Composable.IRequired
+    {
+        HRESULT RequiringMethod([out, retval] HSTRING* value);
+    };
+
+    [version(1.0), uuid(a422a168-47d7-485f-870a-e9a12c835eb8), exclusiveto(Requiring)]
+    interface IRequiringFactory : IInspectable
+    {
+        HRESULT CreateInstance([in] IInspectable* outer, [out] IInspectable** inner, [out][retval] Composable.Requiring** instance);
+    };
+
+    [composable(Composable.IRequiringFactory, public, 1.0)]
+    [version(1.0)]
+    [threading(both)]
+    [marshaling_behavior(agile)]
+    runtimeclass Requiring
+    {
+        [default] interface IRequiring;
+        [overridable] interface Composable.IRequiringOverrides;
+    };
     typedef enum TestStructCodeGenType TestStructCodeGenType;
     typedef struct TestStructCodeGen TestStructCodeGen;
 
