@@ -321,6 +321,7 @@
     <ClCompile Include="invalid_events.cpp" />
     <ClCompile Include="in_params.cpp" />
     <ClCompile Include="in_params_abi.cpp" />
+    <ClCompile Include="iterable_names.cpp" />
     <ClCompile Include="main.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

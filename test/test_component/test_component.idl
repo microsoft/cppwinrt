@@ -335,6 +335,17 @@ namespace test_component
         delegate void Delegate();
     }
 
+    // A class can't have a member with its own name, so a class named like one of the members that iterable types get
+    // only gets the other one
+    namespace Iteration
+    {
+        runtimeclass begin : Windows.Foundation.Collections.IIterable<Int32>
+        {
+            // A member of its own, so that the iterable isn't its default interface
+            Int32 Value;
+        }
+    }
+
     [exclusiveto(test_component.OverloadClass)]
     [version(1), uuid(EF902013-00F3-4549-9032-49E86D536C07)]
     interface IOverloadClass : IInspectable
