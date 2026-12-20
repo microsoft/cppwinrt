@@ -6,7 +6,7 @@
 
 #define WINRT_ASSERT _ASSERTE
 #define WINRT_VERIFY WINRT_ASSERT
-#define WINRT_VERIFY_(result, expression) WINRT_ASSERT(result == expression)
+#define WINRT_VERIFY_(result, expression) WINRT_ASSERT((result) == (expression))
 
 #else
 
