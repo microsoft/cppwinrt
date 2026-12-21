@@ -27,7 +27,12 @@ namespace winrt::Component::implementation
 
     struct CustomNested : CustomNestedT<CustomNested, CustomNestedStringable>
     {
-        CustomNested() = default;
+        // Composes Composable.Base through the _base's constructor that takes a name, which the constructors that the _base
+        // inherits from the nested implements type don't take over
+        CustomNested()
+            : base_type(L"CustomNested")
+        {
+        }
 
         explicit CustomNested(int32_t value)
             : CustomNestedT<CustomNested, CustomNestedStringable>(value)

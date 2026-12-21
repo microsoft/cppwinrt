@@ -378,6 +378,7 @@ TEST_CASE("Composable nested implements in a component")
     // implementations from the same mixins, which reach the composed object when it lists a nested implements type
     Component::CustomNested nested;
     REQUIRE(nested.CallVirtualMethod() == Base_VirtualMethod);
+    REQUIRE(nested.Name() == L"CustomNested");
 
     Base base = nested;
     REQUIRE(base.CallOverridableMethod() == Base_OverridableMethod);

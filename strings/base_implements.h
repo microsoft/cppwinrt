@@ -902,7 +902,10 @@ WINRT_EXPORT namespace winrt::impl
         Windows::Foundation::IInspectable m_inner_copy;
     };
 
-    template <typename Mixins>
+    // Outer is the composing_nested that derives from this after the nested type, so this is constructed after the nested
+    // type on every path, including the nested type's own constructors, which Outer inherits and which can create the inner
+    // object themselves, as when a component type constructs through one that its _base inherits
+    template <typename Mixins, typename Outer>
     struct WINRT_IMPL_EMPTY_BASES composing_inner_mixins : Mixins, composing_inner_copy
     {
     protected:
@@ -915,23 +918,15 @@ WINRT_EXPORT namespace winrt::impl
                 "The mixins of a composable class must share the address of the composed object's pointer.");
             static_assert(sizeof(composing_inner_mixins) == sizeof(void*),
                 "The mixins of a composable class must hold nothing but the composed object's pointer.");
+
+            static_cast<Outer&>(*this).winrt_impl_copy_created_inner();
         }
     };
 
     template <typename Nested, typename Mixins>
-    struct composing_nested : Nested, composing_inner_mixins<Mixins>
+    struct composing_nested : Nested, composing_inner_mixins<Mixins, composing_nested<Nested, Mixins>>
     {
-        // Forwards to Nested's constructors, as using Nested::Nested would. A component type's _base inherits them, so
-        // a component type can construct through one of them instead of through the constructors that create the inner
-        // object, and the nested type's constructor can create it instead, so these give the mixins its inner object too.
-        template <typename... Args>
-        composing_nested(Args&&... args) : Nested(std::forward<Args>(args)...)
-        {
-            if (this->m_inner)
-            {
-                winrt_impl_copy_composing_inner(this->m_inner);
-            }
-        }
+        using Nested::Nested;
 
     protected:
         // The nested type can itself be an implementation type that composes a class through another nested type, so
@@ -940,7 +935,7 @@ WINRT_EXPORT namespace winrt::impl
         // type finds the outermost layer's function, which hides the others.
         void winrt_impl_copy_composing_inner(Windows::Foundation::IInspectable const& inner) noexcept
         {
-            this->composing_inner_mixins<Mixins>::m_inner_copy = inner;
+            this->composing_inner_mixins<Mixins, composing_nested>::m_inner_copy = inner;
 
             if constexpr (std::is_base_of_v<composing_inner_copy, Nested>)
             {
@@ -950,6 +945,18 @@ WINRT_EXPORT namespace winrt::impl
 
         template <typename T>
         friend void copy_composing_inner(T& outer, Windows::Foundation::IInspectable const& inner) noexcept;
+
+    private:
+        // The nested type's constructor has created the inner object if m_inner holds one
+        void winrt_impl_copy_created_inner() noexcept
+        {
+            if (this->m_inner)
+            {
+                winrt_impl_copy_composing_inner(this->m_inner);
+            }
+        }
+
+        friend composing_inner_mixins<Mixins, composing_nested>;
     };
 
     template <typename T>
