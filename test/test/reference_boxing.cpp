@@ -38,6 +38,23 @@ TEST_CASE("reference_boxing")
     }
 
     {
+        REQUIRE_THROWS_AS(box_value(int32_t{ 256 }).as<IPropertyValue>().GetUInt8(), hresult_out_of_bounds);
+        REQUIRE_THROWS_AS(box_value(int32_t{ -1 }).as<IPropertyValue>().GetUInt8(), hresult_out_of_bounds);
+        REQUIRE_THROWS_AS(box_value((std::numeric_limits<uint64_t>::max)()).as<IPropertyValue>().GetInt64(), hresult_out_of_bounds);
+        REQUIRE(box_value((std::numeric_limits<int32_t>::max)()).as<IPropertyValue>().GetUInt32() ==
+            static_cast<uint32_t>((std::numeric_limits<int32_t>::max)()));
+    }
+
+    {
+        auto const out_of_range = std::ldexp(1.0, std::numeric_limits<int64_t>::digits);
+        REQUIRE_THROWS_AS(box_value(out_of_range).as<IPropertyValue>().GetInt64(), hresult_out_of_bounds);
+        REQUIRE_THROWS_AS(box_value(std::numeric_limits<double>::infinity()).as<IPropertyValue>().GetInt32(), hresult_out_of_bounds);
+        REQUIRE_THROWS_AS(box_value(std::numeric_limits<double>::quiet_NaN()).as<IPropertyValue>().GetInt32(), hresult_out_of_bounds);
+        REQUIRE(box_value(static_cast<double>((std::numeric_limits<int32_t>::max)())).as<IPropertyValue>().GetInt32() ==
+            (std::numeric_limits<int32_t>::max)());
+    }
+
+    {
         auto pv = box_value(hstring{ L"hello" }).as<IPropertyValue>();
         REQUIRE(pv.Type() == PropertyType::String);
         REQUIRE(!pv.IsNumericScalar());
