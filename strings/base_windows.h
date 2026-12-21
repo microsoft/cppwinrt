@@ -149,12 +149,6 @@ WINRT_EXPORT namespace winrt::impl
         code = ptr->QueryInterface(guid_of<To>(), &result);
         return wrap_as_result<To>(result);
     }
-
-    template <typename To, typename From>
-    auto try_as_with_reason(From ptr, hresult& code) noexcept
-    {
-        return ptr->template try_as_with_reason<To>(code);
-    }
 }
 
 WINRT_EXPORT namespace winrt::Windows::Foundation

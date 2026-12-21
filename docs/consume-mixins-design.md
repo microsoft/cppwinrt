@@ -1733,7 +1733,8 @@ The `Composition` tests of `test_fast` and `test_slow` now check these counts fo
 - **Internals.** `impl::consume`, `impl::consume_t`, `impl::require`, `impl::require_one`, `impl::base`,
   `impl::base_one`, `impl::consume_general`, `impl::consume_noexcept`, and `impl::consume_noexcept_remove_overload` are
   removed; code that names them (such as `test/old_tests/UnitTests/casts.cpp`) must use the new names.
-  `WINRT_IMPL_SHIM`, which cast through `D`, is removed.
+  `WINRT_IMPL_SHIM`, which cast through `D`, is removed, as is the overload of `impl::try_as_with_reason` that queried
+  through `D` for `consume_general`, with the member of the composing outer that it called to query `m_inner`.
 - **Behavior.** `auto_revoke` through a required interface makes one fewer `QueryInterface` call.
 - **Iterator operators.** `++` and `*` are members of `IIterator<T>` and `IBindableIterator` themselves, through their
   `direct_X`. A class that implements one of them as a non-default interface no longer has them; no class in the

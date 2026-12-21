@@ -853,19 +853,9 @@ WINRT_EXPORT namespace winrt::impl
             return m_inner.operator bool();
         }
 
-        template <typename To, typename From>
-        friend auto winrt::impl::try_as_with_reason(From ptr, hresult& code) noexcept;
-
     protected:
         static constexpr bool is_composing = true;
         Windows::Foundation::IInspectable m_inner;
-
-    private:
-        template <typename Qi>
-        auto try_as_with_reason(hresult& code) const noexcept
-        {
-            return m_inner.try_as_with_reason<Qi>(code);
-        }
     };
 
     // MSVC applies WINRT_IMPL_EMPTY_BASES to a partial specialization only if the primary template declares it too
