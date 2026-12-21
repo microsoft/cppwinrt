@@ -382,4 +382,10 @@ TEST_CASE("Composable nested implements in a component")
     Base base = nested;
     REQUIRE(base.CallOverridableMethod() == Base_OverridableMethod);
     REQUIRE(base.as<IStringable>().ToString() == L"CustomNested");
+
+    // A component type can construct through a constructor that its _base inherits from the nested implements type,
+    // which composes the base class itself
+    Component::CustomNested named(1);
+    REQUIRE(named.CallVirtualMethod() == Base_VirtualMethod);
+    REQUIRE(named.Name() == L"CustomNestedStringable");
 }

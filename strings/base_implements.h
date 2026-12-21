@@ -921,7 +921,17 @@ WINRT_EXPORT namespace winrt::impl
     template <typename Nested, typename Mixins>
     struct composing_nested : Nested, composing_inner_mixins<Mixins>
     {
-        using Nested::Nested;
+        // Forwards to Nested's constructors, as using Nested::Nested would. A component type's _base inherits them, so
+        // a component type can construct through one of them instead of through the constructors that create the inner
+        // object, and the nested type's constructor can create it instead, so these give the mixins its inner object too.
+        template <typename... Args>
+        composing_nested(Args&&... args) : Nested(std::forward<Args>(args)...)
+        {
+            if (this->m_inner)
+            {
+                winrt_impl_copy_composing_inner(this->m_inner);
+            }
+        }
 
     protected:
         // The nested type can itself be an implementation type that composes a class through another nested type, so
