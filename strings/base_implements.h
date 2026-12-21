@@ -919,7 +919,11 @@ WINRT_EXPORT namespace winrt::impl
             static_assert(sizeof(composing_inner_mixins) == sizeof(void*),
                 "The mixins of a composable class must hold nothing but the composed object's pointer.");
 
-            static_cast<Outer&>(*this).winrt_impl_copy_created_inner();
+            // Outer is still constructing its bases, this one included, so this can't call Outer's member functions
+            // ([class.base.init]), but it can read m_inner through Outer, because the nested type that holds it is fully
+            // constructed ([class.cdtor]). The nested type's own layers, if it has any, did the same when they were
+            // constructed, and a constructor that creates the inner object after them copies it to every layer.
+            m_inner_copy = static_cast<Outer const&>(*this).m_inner;
         }
     };
 
@@ -945,16 +949,6 @@ WINRT_EXPORT namespace winrt::impl
 
         template <typename T>
         friend void copy_composing_inner(T& outer, Windows::Foundation::IInspectable const& inner) noexcept;
-
-    private:
-        // The nested type's constructor has created the inner object if m_inner holds one
-        void winrt_impl_copy_created_inner() noexcept
-        {
-            if (this->m_inner)
-            {
-                winrt_impl_copy_composing_inner(this->m_inner);
-            }
-        }
 
         friend composing_inner_mixins<Mixins, composing_nested>;
     };
