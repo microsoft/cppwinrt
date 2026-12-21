@@ -334,14 +334,6 @@ namespace cppwinrt
         }
     }
 
-    static void write_comma_generic_types(writer& w, std::pair<GenericParam, GenericParam> const& params)
-    {
-        for (auto&& param : params)
-        {
-            w.write(", %", param);
-        }
-    }
-
     static void write_forward(writer& w, TypeDef const& type)
     {
         type_name type_name(type);
@@ -1034,10 +1026,9 @@ namespace cppwinrt
         }
     }
 
-    // The mixins that declare an interface X's methods besides the consume template impl::consume_X<D>, which the types
-    // that don't use the mixins yet still derive from when they require X: impl::direct_X, which X itself derives from,
-    // impl::require_X, which the interfaces and classes that require X derive from, and impl::overrides_X, the default
-    // implementations of an overridable X, which composable implementation types derive from (see write_composable_mixins)
+    // The mixins that declare an interface X's methods: impl::direct_X, which X itself derives from, impl::require_X,
+    // which the interfaces and classes that require X derive from, and impl::overrides_X, the default implementations of
+    // an overridable X, which composable implementation types derive from (see write_composable_mixins)
     enum class mixin_kind
     {
         direct,
@@ -1324,80 +1315,6 @@ namespace cppwinrt
         }
     }
 
-    static void write_consume_definition(writer& w, TypeDef const& type, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name)
-    {
-        auto method_name = get_name(method);
-        method_signature signature{ method };
-        auto async_types_guard = w.push_async_types(signature.is_async());
-
-        std::string_view format;
-
-        if (is_noexcept(method))
-        {
-            if (is_remove_overload(method))
-            {
-                // we intentionally ignore errors when unregistering event handlers to be consistent with event_revoker
-                //
-                // The `noexcept` versions will crash if check_hresult throws but that is no different than previous
-                // behavior where it would not check the cast result and nullptr crash.  At least the exception will terminate
-                // immediately while preserving the error code and local variables.
-                format = R"(    template <typename D%> auto consume_%<D%>::%(%) const noexcept
-    {%
-        consume_noexcept_remove_overload<%, D>(static_cast<D const*>(this), &abi_t<%>::%%);%
-    }
-)";
-            }
-            else
-            {
-                format = R"(    template <typename D%> auto consume_%<D%>::%(%) const noexcept
-    {%
-        consume_noexcept<%, D>(static_cast<D const*>(this), &abi_t<%>::%%);%
-    }
-)";
-            }
-        }
-        else
-        {
-            format = R"(    template <typename D%> auto consume_%<D%>::%(%) const
-    {%
-        consume_general<%, D>(static_cast<D const*>(this), &abi_t<%>::%%);%
-    }
-)";
-        }
-
-        w.write(format,
-            bind<write_comma_generic_typenames>(generics),
-            type_impl_name,
-            bind<write_comma_generic_types>(generics),
-            method_name,
-            bind<write_consume_params>(signature),
-            bind<write_consume_return_type>(signature, false),
-            type,
-            type,
-            get_abi_name(method),
-            bind<write_abi_args>(signature, true),
-            bind<write_consume_return_statement>(signature));
-
-        if (is_add_overload(method))
-        {
-            format = R"(    template <typename D%> template <typename> auto consume_%<D%>::%(auto_revoke_t, %) const
-    {
-        return impl::make_event_revoker<D, %_revoker>(this, %(%));
-    }
-)";
-
-            w.write(format,
-                bind<write_comma_generic_typenames>(generics),
-                type_impl_name,
-                bind<write_comma_generic_types>(generics),
-                method_name,
-                bind<write_consume_params>(signature),
-                method_name,
-                method_name,
-                bind<write_consume_args>(signature));
-        }
-    }
-
     // The methods of direct_X call X's ABI through the interface pointer at the object's address, since only X derives
     // from direct_X
     static void write_direct_definition(writer& w, TypeDef const& type, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name)
@@ -1456,8 +1373,8 @@ namespace cppwinrt
         if (is_add_overload(method))
         {
             // The revoker's type is the template parameter, so that its class is only instantiated with this member. The
-            // parameter is named D, which no parameter from metadata can have anyway: every method is also declared in
-            // the consume template consume_X<D>.
+            // parameter is named D, a name that the projection already reserved for every parameter from metadata when
+            // every method was declared in a consume template consume_X<D>.
             format = R"(    %template <typename D> auto direct_%%::%(auto_revoke_t, %) const
     {
         return D{ static_cast<% const&>(*this), %(%) };
@@ -1493,12 +1410,12 @@ namespace cppwinrt
     // winrt_impl_as() queries for, which throws if the object doesn't implement X (and terminates, in a noexcept method).
     // They name direct_X explicitly, so that a same-named member of an interface that X requires can't interfere. They call
     // winrt_impl_as() through this->, and an auto_revoke overload passes winrt::auto_revoke qualified, so that a parameter
-    // from metadata can't hide either name. Output arrays are cleared first, as a call through a consume template clears
-    // them before it queries, so that they are empty if the query fails. An auto_revoke overload passes its template
-    // parameter, the revoker's type, to direct_X's, so that the call depends on it: Clang resolves a call that doesn't
-    // depend on a template parameter where the template is defined, and would instantiate direct_X's overload and the
-    // revoker's class to deduce the call's type, for every event, whether or not the program revokes it automatically. The
-    // parameter is named D, as in direct_X's overload.
+    // from metadata can't hide either name. Output arrays are cleared before the query, so that they are empty if it
+    // fails, as they are when the method itself fails. An auto_revoke overload passes its template parameter, the
+    // revoker's type, to direct_X's, so that the call depends on it: Clang resolves a call that doesn't depend on a
+    // template parameter where the template is defined, and would instantiate direct_X's overload and the revoker's class
+    // to deduce the call's type, for every event, whether or not the program revokes it automatically. The parameter is
+    // named D, as in direct_X's overload.
     static void write_forwarder_definition(writer& w, MethodDef const& method, std::pair<GenericParam, GenericParam> const& generics, std::string_view const& type_impl_name, std::string_view const& prefix)
     {
         auto method_name = get_name(method);
@@ -1600,7 +1517,6 @@ namespace cppwinrt
 
         for (auto&& method : type.MethodList())
         {
-            write_consume_definition(w, type, method, generics, type_impl_name);
             write_direct_definition(w, type, method, generics, type_impl_name);
 
             if (require)
@@ -1640,7 +1556,6 @@ namespace cppwinrt
 
             for (auto&& method : info.type.MethodList())
             {
-                write_consume_definition(w, type, method, generics, type_impl_name);
                 write_direct_definition(w, type, method, generics, type_impl_name);
 
                 if (require)
@@ -1687,142 +1602,6 @@ namespace cppwinrt
         write_member("end", "get_end_iterator");
     }
 
-    static void write_consume_extensions(writer& w, TypeDef const& type)
-    {
-        type_name type_name(type);
-
-        if (type_name == "Windows.Storage.Streams.IBuffer")
-        {
-            w.write(R"(
-        auto data() const
-        {
-            std::uint8_t* data{};
-            static_cast<D const&>(*this).template as<IBufferByteAccess>()->Buffer(&data);
-            return data;
-        }
-)");
-        }
-        else if (type_name == "Windows.Foundation.IMemoryBufferReference")
-        {
-            w.write(R"(
-        auto data() const
-        {
-            std::uint8_t* data{};
-            std::uint32_t capacity{};
-            check_hresult(static_cast<D const&>(*this).template as<IMemoryBufferByteAccess>()->GetBuffer(&data, &capacity));
-            return data;
-        }
-)");
-        }
-        else if (type_name == "Windows.Foundation.Collections.IKeyValuePair`2")
-        {
-            w.write(R"(
-        bool operator==(Windows::Foundation::Collections::IKeyValuePair<K, V> const& other) const
-        {
-            return Key() == other.Key() && Value() == other.Value();
-        }
-
-        bool operator!=(Windows::Foundation::Collections::IKeyValuePair<K, V> const& other) const
-        {
-            return !(*this == other);
-        }
-)");
-        }
-        else if (type_name == "Windows.Foundation.Collections.IMapView`2")
-        {
-            w.write(R"(
-        auto TryLookup(param_type<K> const& key) const
-        {
-            if constexpr (std::is_base_of_v<Windows::Foundation::IUnknown, V>)
-            {
-                V result{ nullptr };
-                impl::check_hresult_allow_bounds(WINRT_IMPL_SHIM(Windows::Foundation::Collections::IMapView<K, V>)->Lookup(get_abi(key), put_abi(result)));
-                return result;
-            }
-            else
-            {
-                std::optional<V> result;
-                V value{ empty_value<V>() };
-
-                if (0 == impl::check_hresult_allow_bounds(WINRT_IMPL_SHIM(Windows::Foundation::Collections::IMapView<K, V>)->Lookup(get_abi(key), put_abi(value))))
-                {
-                    result = std::move(value);
-                }
-
-                return result;
-            }
-        }
-)");
-        }
-        else if (type_name == "Windows.Foundation.Collections.IMap`2")
-        {
-            w.write(R"(
-        auto TryLookup(param_type<K> const& key) const
-        {
-            if constexpr (std::is_base_of_v<Windows::Foundation::IUnknown, V>)
-            {
-                V result{ nullptr };
-                impl::check_hresult_allow_bounds(WINRT_IMPL_SHIM(Windows::Foundation::Collections::IMap<K, V>)->Lookup(get_abi(key), put_abi(result)));
-                return result;
-            }
-            else
-            {
-                std::optional<V> result;
-                V value{ empty_value<V>() };
-
-                if (0 == impl::check_hresult_allow_bounds(WINRT_IMPL_SHIM(Windows::Foundation::Collections::IMap<K, V>)->Lookup(get_abi(key), put_abi(value))))
-                {
-                    result = std::move(value);
-                }
-
-                return result;
-            }
-        }
-
-        auto TryRemove(param_type<K> const& key) const
-        {
-            return 0 == impl::check_hresult_allow_bounds(WINRT_IMPL_SHIM(Windows::Foundation::Collections::IMap<K, V>)->Remove(get_abi(key)));
-        }
-)");
-        }
-        else if (type_name == "Windows.Foundation.IAsyncAction")
-        {
-            w.write(R"(        auto get() const;
-        // Synchronously waits without asserting that the calling thread is not an STA.
-        // Use only when the STA is not presenting UI and blocking is known to be safe.
-        auto get_unchecked() const;
-        auto wait_for(Windows::Foundation::TimeSpan const& timeout) const;
-)");
-        }
-        else if (type_name == "Windows.Foundation.IAsyncOperation`1")
-        {
-            w.write(R"(        auto get() const;
-        // Synchronously waits without asserting that the calling thread is not an STA.
-        // Use only when the STA is not presenting UI and blocking is known to be safe.
-        auto get_unchecked() const;
-        auto wait_for(Windows::Foundation::TimeSpan const& timeout) const;
-)");
-        }
-        else if (type_name == "Windows.Foundation.IAsyncActionWithProgress`1")
-        {
-            w.write(R"(        auto get() const;
-        // Synchronously waits without asserting that the calling thread is not an STA.
-        // Use only when the STA is not presenting UI and blocking is known to be safe.
-        auto get_unchecked() const;
-        auto wait_for(Windows::Foundation::TimeSpan const& timeout) const;
-)");
-        }
-        else if (type_name == "Windows.Foundation.IAsyncOperationWithProgress`2")
-        {
-            w.write(R"(        auto get() const;
-        // Synchronously waits without asserting that the calling thread is not an STA.
-        // Use only when the STA is not presenting UI and blocking is known to be safe.
-        auto get_unchecked() const;
-        auto wait_for(Windows::Foundation::TimeSpan const& timeout) const;
-)");
-        }
-    }
-
     // The members that cppwinrt adds to particular interfaces, as members of direct_X, which only the interface itself
     // derives from, and of require_X. The iterator operators replace the iterator itself when it reaches the end, so only
     // the iterator interfaces themselves have them.
@@ -1831,7 +1610,7 @@ namespace cppwinrt
         type_name type_name(type);
 
         // direct_X reaches X's ABI through the object's own interface pointer, and require_X through the X that its
-        // operator X() queries for, as consume_X<D> does through D
+        // operator X() queries for
         auto abi = [&](std::string_view const& interface_name)
         {
             return kind == mixin_kind::direct
@@ -2055,74 +1834,23 @@ namespace cppwinrt
 
         auto type_namespace = type.TypeNamespace();
         auto impl_name = get_impl_name(type_namespace, type_name);
+        auto const template_head = empty(generics) ? std::string{} : w.write_temp("    template <%>\n", bind<write_generic_typenames>(generics));
 
-        if (empty(generics))
-        {
-            auto format = R"(    template <typename D>
-    struct consume_%
-    {
-%%%    };
-    template <> struct consume<%>
-    {
-        template <typename D> using type = consume_%<D>;
-    };
-    struct direct_%
+        auto format = R"(%    struct direct_%
     {
 %%%    };
 )";
 
-
-            w.write(format,
-                impl_name,
-                bind_each<write_consume_declaration>(type.MethodList()),
-                bind<write_fast_consume_declarations>(type),
-                bind<write_consume_extensions>(type),
-                type,
-                impl_name,
-                impl_name,
-                bind_each<write_consume_declaration>(type.MethodList()),
-                bind<write_fast_consume_declarations>(type),
-                bind<write_mixin_extensions>(type, mixin_kind::direct));
-        }
-        else
-        {
-            auto format = R"(    template <typename D, %>
-    struct consume_%
-    {
-%%%    };
-    template <%> struct consume<%>
-    {
-        template <typename D> using type = consume_%<D, %>;
-    };
-    template <%>
-    struct direct_%
-    {
-%%%    };
-)";
-
-
-            w.write(format,
-                bind<write_generic_typenames>(generics),
-                impl_name,
-                bind_each<write_consume_declaration>(type.MethodList()),
-                bind<write_fast_consume_declarations>(type),
-                bind<write_consume_extensions>(type),
-                bind<write_generic_typenames>(generics),
-                type,
-                impl_name,
-                bind_list(", ", generics),
-                bind<write_generic_typenames>(generics),
-                impl_name,
-                bind_each<write_consume_declaration>(type.MethodList()),
-                bind<write_fast_consume_declarations>(type),
-                bind<write_mixin_extensions>(type, mixin_kind::direct));
-        }
+        w.write(format,
+            template_head,
+            impl_name,
+            bind_each<write_consume_declaration>(type.MethodList()),
+            bind<write_fast_consume_declarations>(type),
+            bind<write_mixin_extensions>(type, mixin_kind::direct));
 
         if (has_require_mixin(type))
         {
-            auto const template_head = empty(generics) ? std::string{} : w.write_temp("    template <%>\n", bind<write_generic_typenames>(generics));
-
-            auto format = R"(%    struct require_%
+            format = R"(%    struct require_%
     {
         operator %() const noexcept;
 %%%    private:
@@ -2145,7 +1873,7 @@ namespace cppwinrt
         // of the implementation types, it names the interface, as in BaseT<D>::IBaseOverrides.
         if (has_overrides_mixin(type))
         {
-            auto format = R"(    struct overrides_%
+            format = R"(    struct overrides_%
     {
         using % = %;
 %    private:

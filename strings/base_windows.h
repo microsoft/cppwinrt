@@ -149,12 +149,6 @@ WINRT_EXPORT namespace winrt::impl
         code = ptr->QueryInterface(guid_of<To>(), &result);
         return wrap_as_result<To>(result);
     }
-
-    template <typename To, typename From>
-    auto try_as_with_reason(From ptr, hresult& code) noexcept
-    {
-        return ptr->template try_as_with_reason<To>(code);
-    }
 }
 
 WINRT_EXPORT namespace winrt::Windows::Foundation
@@ -511,77 +505,5 @@ WINRT_EXPORT namespace winrt::impl
 #endif
 
         return try_as_abi(ptr, id);
-    }
-
-    template <typename Base, typename Derive, typename MemberPointer, typename ...Args>
-    void consume_noexcept_remove_overload(Derive const* d, MemberPointer mptr, Args&&... args) noexcept
-    {
-        if constexpr (!std::is_same_v<Derive, Base> && std::is_base_of_v<Windows::Foundation::IUnknown, Derive>)
-        {
-            Base const _winrt_casted_result{ as_abi<Base>(get_abi(static_cast<Windows::Foundation::IUnknown const&>(*d)), guid_v<Base>), take_ownership_from_abi };
-            auto const _winrt_abi_type = *(abi_t<Base>**)&_winrt_casted_result;
-            (_winrt_abi_type->*mptr)(std::forward<Args>(args)...);
-        }
-        else if constexpr (!std::is_same_v<Derive, Base>)
-        {
-            winrt::hresult _winrt_cast_result_code;
-            auto const _winrt_casted_result = try_as_with_reason<Base, Derive const*>(d, _winrt_cast_result_code);
-            check_hresult(_winrt_cast_result_code);
-            auto const _winrt_abi_type = *(abi_t<Base>**)&_winrt_casted_result;
-            (_winrt_abi_type->*mptr)(std::forward<Args>(args)...);
-        }
-        else
-        {
-            auto const _winrt_abi_type = *(abi_t<Base>**)d;
-            (_winrt_abi_type->*mptr)(std::forward<Args>(args)...);
-        }
-    }
-
-    template <typename Base, typename Derive, typename MemberPointer, typename ...Args>
-    void consume_noexcept(Derive const* d, MemberPointer mptr, Args&&... args) noexcept
-    {
-        if constexpr (!std::is_same_v<Derive, Base> && std::is_base_of_v<Windows::Foundation::IUnknown, Derive>)
-        {
-            Base const _winrt_casted_result{ as_abi<Base>(get_abi(static_cast<Windows::Foundation::IUnknown const&>(*d)), guid_v<Base>), take_ownership_from_abi };
-            auto const _winrt_abi_type = *(abi_t<Base>**)&_winrt_casted_result;
-            WINRT_VERIFY_(0, (_winrt_abi_type->*mptr)(std::forward<Args>(args)...));
-        }
-        else if constexpr (!std::is_same_v<Derive, Base>)
-        {
-            winrt::hresult _winrt_cast_result_code;
-            auto const _winrt_casted_result = try_as_with_reason<Base, Derive const*>(d, _winrt_cast_result_code);
-            check_hresult(_winrt_cast_result_code);
-            auto const _winrt_abi_type = *(abi_t<Base>**)&_winrt_casted_result;
-            WINRT_VERIFY_(0, (_winrt_abi_type->*mptr)(std::forward<Args>(args)...));
-        }
-        else
-        {
-            auto const _winrt_abi_type = *(abi_t<Base>**)d;
-            WINRT_VERIFY_(0, (_winrt_abi_type->*mptr)(std::forward<Args>(args)...));
-        }
-    }
-
-    template <typename Base, typename Derive, typename MemberPointer, typename ...Args>
-    void consume_general(Derive const* d, MemberPointer mptr, Args&&... args)
-    {
-        if constexpr (!std::is_same_v<Derive, Base> && std::is_base_of_v<Windows::Foundation::IUnknown, Derive>)
-        {
-            Base const _winrt_casted_result{ as_abi<Base>(get_abi(static_cast<Windows::Foundation::IUnknown const&>(*d)), guid_v<Base>), take_ownership_from_abi };
-            auto const _winrt_abi_type = *(abi_t<Base>**)&_winrt_casted_result;
-            check_abi((_winrt_abi_type->*mptr)(std::forward<Args>(args)...));
-        }
-        else if constexpr (!std::is_same_v<Derive, Base>)
-        {
-            winrt::hresult _winrt_cast_result_code;
-            auto const _winrt_casted_result = try_as_with_reason<Base, Derive const*>(d, _winrt_cast_result_code);
-            check_hresult(_winrt_cast_result_code);
-            auto const _winrt_abi_type = *(abi_t<Base>**)&_winrt_casted_result;
-            check_abi((_winrt_abi_type->*mptr)(std::forward<Args>(args)...));
-        }
-        else
-        {
-            auto const _winrt_abi_type = *(abi_t<Base>**)d;
-            check_abi((_winrt_abi_type->*mptr)(std::forward<Args>(args)...));
-        }
     }
 }
