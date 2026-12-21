@@ -6,6 +6,7 @@
       <Filter>Generated Files</Filter>
     </ClCompile>
     <ClCompile Include="CustomBase.cpp" />
+    <ClCompile Include="CustomNested.cpp" />
     <ClCompile Include="Errors.cpp" />
     <ClCompile Include="Events.cpp" />
     <ClCompile Include="FastInput.cpp" />
@@ -19,6 +20,7 @@
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="CustomBase.h" />
+    <ClInclude Include="CustomNested.h" />
   </ItemGroup>
   <ItemGroup>
     <Midl Include="Component.idl" />

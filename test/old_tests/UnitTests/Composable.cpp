@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "catch.hpp"
 #include "winrt/Composable.h"
+#include "winrt/Component.h"
 
 using namespace winrt;
 using namespace Windows::Foundation;
@@ -369,4 +370,23 @@ TEST_CASE("Composable required overridable interface")
 
     auto overriding = make_self<RequiringOverride>();
     REQUIRE(overriding->CallRequiredMethod() == L"RequiringOverride=>Requiring::RequiredMethod");
+}
+
+TEST_CASE("Composable nested implements in a component")
+{
+    // A component type whose base class is in another component gets the base class's members and default
+    // implementations from the same mixins, which reach the composed object when it lists a nested implements type
+    Component::CustomNested nested;
+    REQUIRE(nested.CallVirtualMethod() == Base_VirtualMethod);
+    REQUIRE(nested.Name() == L"CustomNested");
+
+    Base base = nested;
+    REQUIRE(base.CallOverridableMethod() == Base_OverridableMethod);
+    REQUIRE(base.as<IStringable>().ToString() == L"CustomNested");
+
+    // A component type can construct through a constructor that its _base inherits from the nested implements type,
+    // which composes the base class itself
+    Component::CustomNested named(1);
+    REQUIRE(named.CallVirtualMethod() == Base_VirtualMethod);
+    REQUIRE(named.Name() == L"CustomNestedStringable");
 }

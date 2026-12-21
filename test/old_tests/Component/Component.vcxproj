@@ -352,10 +352,12 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="CustomBase.h" />
+    <ClInclude Include="CustomNested.h" />
     <ClInclude Include="pch.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="CustomBase.cpp" />
+    <ClCompile Include="CustomNested.cpp" />
     <ClCompile Include="Errors.cpp" />
     <ClCompile Include="Events.cpp" />
     <ClCompile Include="FastInput.cpp" />

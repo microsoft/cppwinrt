@@ -902,7 +902,10 @@ WINRT_EXPORT namespace winrt::impl
         Windows::Foundation::IInspectable m_inner_copy;
     };
 
-    template <typename Mixins>
+    // Outer is the composing_nested that derives from this after the nested type, so this is constructed after the nested
+    // type on every path, including the nested type's own constructors, which Outer inherits and which can create the inner
+    // object themselves, as when a component type constructs through one that its _base inherits
+    template <typename Mixins, typename Outer>
     struct WINRT_IMPL_EMPTY_BASES composing_inner_mixins : Mixins, composing_inner_copy
     {
     protected:
@@ -915,11 +918,17 @@ WINRT_EXPORT namespace winrt::impl
                 "The mixins of a composable class must share the address of the composed object's pointer.");
             static_assert(sizeof(composing_inner_mixins) == sizeof(void*),
                 "The mixins of a composable class must hold nothing but the composed object's pointer.");
+
+            // Outer is still constructing its bases, this one included, so this can't call Outer's member functions
+            // ([class.base.init]), but it can read m_inner through Outer, because the nested type that holds it is fully
+            // constructed ([class.cdtor]). The nested type's own layers, if it has any, did the same when they were
+            // constructed, and a constructor that creates the inner object after them copies it to every layer.
+            m_inner_copy = static_cast<Outer const&>(*this).m_inner;
         }
     };
 
     template <typename Nested, typename Mixins>
-    struct composing_nested : Nested, composing_inner_mixins<Mixins>
+    struct composing_nested : Nested, composing_inner_mixins<Mixins, composing_nested<Nested, Mixins>>
     {
         using Nested::Nested;
 
@@ -930,7 +939,7 @@ WINRT_EXPORT namespace winrt::impl
         // type finds the outermost layer's function, which hides the others.
         void winrt_impl_copy_composing_inner(Windows::Foundation::IInspectable const& inner) noexcept
         {
-            this->composing_inner_mixins<Mixins>::m_inner_copy = inner;
+            this->composing_inner_mixins<Mixins, composing_nested>::m_inner_copy = inner;
 
             if constexpr (std::is_base_of_v<composing_inner_copy, Nested>)
             {
@@ -940,6 +949,8 @@ WINRT_EXPORT namespace winrt::impl
 
         template <typename T>
         friend void copy_composing_inner(T& outer, Windows::Foundation::IInspectable const& inner) noexcept;
+
+        friend composing_inner_mixins<Mixins, composing_nested>;
     };
 
     template <typename T>

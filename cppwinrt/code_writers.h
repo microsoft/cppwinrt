@@ -2802,10 +2802,59 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
         }
     }
 
-    // A composable class's mixins, gathered into one struct, impl::composable_C, which its implementation types place over
-    // m_inner (see composing_mixins in base_implements.h): the require_X of the interfaces that the class implements and
-    // requires, the class's own base_C and those of its base classes, the overrides_X of its overridable interfaces, and
-    // the require_X of its protected interfaces as protected bases, which only the implementation types can call
+    // A composable class's mixins, which its implementation types place over m_inner (see composing_mixins in
+    // base_implements.h): the require_X of the interfaces that the class implements and requires, the class's own base_C
+    // and those of its base classes, the overrides_X of its overridable interfaces, and the require_X of its protected
+    // interfaces as protected bases, which only the implementation types can call. The prefix qualifies the names for a
+    // component's .g.h, which also leaves out the interfaces that are always disabled, since the component doesn't
+    // implement them either (see write_component_g_h).
+    static std::vector<std::string> get_composable_mixins(writer& w, TypeDef const& type, std::string_view const& prefix, bool skip_always_disabled)
+    {
+        auto const interfaces = get_interfaces(w, type);
+        std::vector<std::string> bases;
+
+        auto const include = [&](interface_info const& info)
+        {
+            return !skip_always_disabled || !is_always_disabled(info.type);
+        };
+
+        for (auto&& [name, info] : interfaces)
+        {
+            if (is_class_override_require(info) && include(info))
+            {
+                bases.push_back(std::string{ prefix } + get_consume_name("require_", name));
+            }
+        }
+
+        bases.push_back(std::string{ prefix } + "base_" + get_impl_name(type.TypeNamespace(), type.TypeName()));
+
+        for (auto&& base : get_bases(type))
+        {
+            w.add_depends(base);
+            bases.push_back(std::string{ prefix } + "base_" + get_impl_name(base.TypeNamespace(), base.TypeName()));
+        }
+
+        for (auto&& [name, info] : interfaces)
+        {
+            if (info.overridable && include(info))
+            {
+                bases.push_back(std::string{ prefix } + get_consume_name("overrides_", name));
+            }
+        }
+
+        for (auto&& [name, info] : interfaces)
+        {
+            if (info.is_protected && include(info))
+            {
+                bases.push_back("protected " + std::string{ prefix } + get_consume_name("require_", name));
+            }
+        }
+
+        return bases;
+    }
+
+    // A composable class's mixins, gathered into one struct, impl::composable_C, for its implementation types and for
+    // component types that derive from the class
     static void write_composable_mixins(writer& w, TypeDef const& type)
     {
         if (!has_composable_constructors(w, type))
@@ -2813,40 +2862,7 @@ struct WINRT_IMPL_EMPTY_BASES produce_dispatch_to_overridable<T, D, %>
             return;
         }
 
-        auto const interfaces = get_interfaces(w, type);
-        std::vector<std::string> bases;
-
-        for (auto&& [name, info] : interfaces)
-        {
-            if (is_class_override_require(info))
-            {
-                bases.push_back(get_consume_name("require_", name));
-            }
-        }
-
-        bases.push_back("base_" + get_impl_name(type.TypeNamespace(), type.TypeName()));
-
-        for (auto&& base : get_bases(type))
-        {
-            w.add_depends(base);
-            bases.push_back("base_" + get_impl_name(base.TypeNamespace(), base.TypeName()));
-        }
-
-        for (auto&& [name, info] : interfaces)
-        {
-            if (info.overridable)
-            {
-                bases.push_back(get_consume_name("overrides_", name));
-            }
-        }
-
-        for (auto&& [name, info] : interfaces)
-        {
-            if (info.is_protected)
-            {
-                bases.push_back("protected " + get_consume_name("require_", name));
-            }
-        }
+        auto const bases = get_composable_mixins(w, type, "", false);
 
         auto format = R"(    struct WINRT_IMPL_EMPTY_BASES composable_% :
         %

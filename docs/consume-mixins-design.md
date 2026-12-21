@@ -1000,24 +1000,29 @@ inline auto overrides_Windows_UI_Xaml_Controls_IContentControlOverrides::OnConte
 }
 ```
 
-An implementation type can list a nested implements type in `XxxT<D, I...>`, such as `ButtonT<D, Common>`, where `Common`
-derives from `implements<Common, ..., composing>`. Its `implements` then gets its root, and so `m_inner`, from `Common`,
-whose composing outer doesn't have the class's mixins, so it derives from `composing_nested<Common, M>` instead, which
-adds `composing_inner_mixins<M>`: `M` over a reference of its own to the inner object, which `XxxT<D>`'s constructors
-set with `impl::copy_composing_inner(*this, this->m_inner)` once they've created the inner object. It's a reference
-rather than a copy of the pointer, so that the mixins can't reach a released object if code resets `m_inner`, which
-cppwinrt never does. If the nested type is itself an implementation type that composes another class through a nested
-type of its own, each constructor gives the mixins of its layer and of the layers below it the inner object that it
-created, so they all reach the one that `m_inner` holds last, as when each layer queried `m_inner`. Static assertions
-check that layout too, and the call does nothing for an implementation type without a nested implements type.
+An implementation type can list a nested implements type in `XxxT<D, I...>`, such as `ButtonT<D, Common>`, where
+`Common` derives from `implements<Common, ..., composing>`. Its `implements` then gets its root, and so `m_inner`, from
+`Common`, whose composing outer doesn't have the class's mixins, so it derives from `composing_nested<Common, M>`
+instead, which adds `composing_inner_mixins<M, ...>`: `M` over a reference of its own to the inner object, which
+`XxxT<D>`'s constructors set with `impl::copy_composing_inner(*this, this->m_inner)` once they've created the inner
+object. It's a reference rather than a copy of the pointer, so that the mixins can't reach a released object if code
+resets `m_inner`, which cppwinrt never does. If the nested type is itself an implementation type that composes another
+class through a nested type of its own, each constructor gives the mixins of its layer and of the layers below it the
+inner object that it created, so they all reach the one that `m_inner` holds last, as when each layer queried `m_inner`.
+Static assertions check that layout too, and the call does nothing for an implementation type without a nested
+implements type.
 
 The protected interfaces are protected bases of the aggregate, so derived types can call them and other code can't. No
 friend declarations are needed, because the mixins don't cast to `D`. A component type whose base class is outside the
 component, such as `MainPage : Page`, passes `impl::composing_mixins<impl::composable_Base>` the same way, instead of
-listing the base's interfaces, base classes, and overridable defaults in its generated `_base`. If the base class has
-interfaces that feature staging always disables (`[feature]` with `AlwaysDisabled`, unless cppwinrt runs with
-`-ignore_velocity`), the component doesn't implement or expose them, so its `.g.h` defines its own aggregate,
-`Type_mixins`, without them. `IXxxOverridesT<D>` is still generated for source compatibility (see
+listing the base's interfaces, base classes, and overridable defaults in its generated `_base`, whose constructors call
+`copy_composing_inner` as `XxxT<D>`'s do. The `_base` also inherits the constructors of a nested implements type, which
+can create the inner object themselves, so `composing_inner_mixins`, which `composing_nested` constructs after the
+nested type on every path, gives the mixins the inner object if the nested type's constructor has created it. If the
+base class has interfaces that feature staging always disables (`[feature]` with `AlwaysDisabled`, unless cppwinrt runs
+with `-ignore_velocity`), the component doesn't implement or expose them, so its `.g.h` defines its own aggregate
+without them, `impl::component_T`, which is named for the type's namespace and name, as `composable_C` is, so that it
+can't collide with the component's own types. `IXxxOverridesT<D>` is still generated for source compatibility (see
 [Compatibility](#compatibility)), but `XxxT<D>` no longer uses it. Object layout is unchanged, except that an
 implementation type that lists a nested implements type holds the mixins' reference to the inner object.
 
