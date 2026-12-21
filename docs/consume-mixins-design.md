@@ -1019,9 +1019,11 @@ listing the base's interfaces, base classes, and overridable defaults in its gen
 can create the inner object themselves, so `composing_nested` forwards to them and then gives the mixins the inner
 object if one of them has created it. If the base class has interfaces that feature staging always disables (`[feature]`
 with `AlwaysDisabled`, unless cppwinrt runs with `-ignore_velocity`), the component doesn't implement or expose them, so
-its `.g.h` defines its own aggregate, `Type_mixins`, without them. `IXxxOverridesT<D>` is still generated for source
-compatibility (see [Compatibility](#compatibility)), but `XxxT<D>` no longer uses it. Object layout is unchanged, except
-that an implementation type that lists a nested implements type holds the mixins' reference to the inner object.
+its `.g.h` defines its own aggregate without them, `impl::component_T`, which is named for the type's namespace and
+name, as `composable_C` is, so that it can't collide with the component's own types. `IXxxOverridesT<D>` is still
+generated for source compatibility (see [Compatibility](#compatibility)), but `XxxT<D>` no longer uses it. Object layout
+is unchanged, except that an implementation type that lists a nested implements type holds the mixins' reference to the
+inner object.
 
 The aggregate needs `WINRT_IMPL_EMPTY_BASES` to keep all of its mixins at offset 0; the composing outer, whose only
 empty base is the aggregate, doesn't, but carries it too, on the primary template as well, because MSVC ignores

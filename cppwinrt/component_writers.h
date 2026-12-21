@@ -149,8 +149,8 @@ catch (...) { return winrt::to_hresult(); }
     }
 
     // A component type doesn't implement its base class's always disabled interfaces, and doesn't get their members. If
-    // a base class outside the component has any, the component gathers the class's other mixins itself, in Type_mixins,
-    // instead of using the class's impl::composable_C (see write_component_g_h).
+    // a base class outside the component has any, the component gathers the class's other mixins itself, in
+    // impl::component_T, instead of using the class's impl::composable_C (see write_component_g_h).
     static bool has_always_disabled_interfaces(writer& w, TypeDef const& type)
     {
         auto const interfaces = get_interfaces(w, type);
@@ -196,7 +196,7 @@ catch (...) { return winrt::to_hresult(); }
         // The base class's mixins sit over m_inner, as in the class's own XxxT<D> (see write_class_override)
         if (has_always_disabled_interfaces(w, base_type))
         {
-            w.write(", composing, impl::composing_mixins<%_mixins>", type.TypeName());
+            w.write(", composing, impl::composing_mixins<impl::component_%>", get_impl_name(type.TypeNamespace(), type.TypeName()));
         }
         else
         {
@@ -705,9 +705,9 @@ catch (...) { return winrt::to_hresult(); }
 
         if (non_static)
         {
-            auto format = R"(namespace winrt::@::implementation
+            auto format = R"(%namespace winrt::@::implementation
 {
-%    template <typename D%, typename... I>
+    template <typename D%, typename... I>
     struct WINRT_IMPL_EMPTY_BASES %_base : implements<D, @::%%%, %I...>
     {
         using base_type = %_base;
@@ -737,20 +737,24 @@ catch (...) { return winrt::to_hresult(); }
 
                 if (external_base_type)
                 {
-                    // The base class's mixins come from its impl::composable_C, or from Type_mixins, which leaves out its
-                    // always disabled interfaces (see write_component_interfaces)
+                    // The base class's mixins come from its impl::composable_C, or from impl::component_T, which leaves out
+                    // its always disabled interfaces (see write_component_interfaces). That's in impl, named for the type's
+                    // namespace and name, as composable_C is, so that it can't collide with the component's own types.
                     composable_base_name = w.write_temp("using composable_base = %;", base_type);
 
                     if (has_always_disabled_interfaces(w, base_type))
                     {
-                        auto const bases = get_composable_mixins(w, base_type, "impl::", true);
+                        auto const bases = get_composable_mixins(w, base_type, "", true);
 
-                        mixins = w.write_temp(R"(    struct WINRT_IMPL_EMPTY_BASES %_mixins :
+                        mixins = w.write_temp(R"(namespace winrt::impl
+{
+    struct WINRT_IMPL_EMPTY_BASES component_% :
         %
     {
     };
+}
 )",
-                            type_name,
+                            get_impl_name(type_namespace, type_name),
                             bind_list(",\n        ", bases));
                     }
 
@@ -774,8 +778,8 @@ catch (...) { return winrt::to_hresult(); }
             }
 
             w.write(format,
-                type_namespace,
                 mixins,
+                type_namespace,
                 base_type_parameter,
                 type_name,
                 type_namespace,
